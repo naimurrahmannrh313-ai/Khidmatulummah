@@ -1,0 +1,6 @@
+{
+  "name": "Khidmatul Ummah Shop",
+  "description": "Bangladeshi organic food e-commerce platform for pure Sundarban honey, Chuadanga date palm jaggery, premium dates, pure ghee, dry fruits, spices, batch traceability, and a complete Super Admin control system.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
