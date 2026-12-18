@@ -1714,4 +1714,38 @@
   animation: ku-rank-shine 3.6s ease-in-out infinite;
 }
 
+/* OfferTopUp Footer Legal Links & Credit Bar */
+.ku-footer-legal-links {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  justify-content: center;
+  margin: 0 auto 8px;
+  max-width: 900px;
+}
+
+.ku-footer-legal-links button {
+  color: inherit;
+  font-weight: 700;
+  opacity: 0.82;
+  text-decoration: none;
+  transition: color 0.2s ease, opacity 0.2s ease;
+}
+
+.ku-footer-legal-links button:hover {
+  color: var(--ku-primary, #663cbc);
+  opacity: 1;
+}
+
+@media (max-width: 640px) {
+  .ku-footer-legal-links {
+    gap: 7px 14px;
+  }
+  .ku-footer-legal-links button {
+    font-size: 0.78rem;
+  }
+}
+
+
 

@@ -70,7 +70,7 @@ import { ProductCompareModal } from './components/ProductCompareModal.tsx';
 import { ProductDetailView } from './components/ProductDetailView.tsx';
 import { ProductQuickViewModal } from './components/ProductQuickViewModal.tsx';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAComponents.tsx';
-import { ResilientImage } from './components/ResilientImage.tsx';
+import { ResilientImage, resolveAppAssetUrl } from './components/ResilientImage.tsx';
 import { ShopView } from './components/ShopView.tsx';
 import { TraceabilityView } from './components/TraceabilityView.tsx';
 import {
@@ -778,7 +778,7 @@ export default function App() {
 
     const fav = document.getElementById('ku-dynamic-favicon') as HTMLLinkElement | null;
     if (fav && activeTheme.faviconUrl) {
-      fav.href = activeTheme.faviconUrl;
+      fav.href = resolveAppAssetUrl(activeTheme.faviconUrl) || activeTheme.faviconUrl;
     }
 
     const themeMeta = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null;
@@ -2392,29 +2392,39 @@ export default function App() {
           </div>
         </div>
 
-        {/* OfferTopUp Centered Legal Bar & Copyright */}
-        <div className="border-t border-[#e3e6ed] dark:border-slate-800 bg-white dark:bg-[#0B1117] py-5 text-center">
-          <div className="max-w-[1280px] mx-auto px-4 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-6 text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-300">
-              <button type="button" onClick={() => navigate('about')} className="hover:text-[var(--ku-primary)] transition">
+        {/* OfferTopUp Centered Legal Bar & Credit Strip */}
+        <div
+          className="bg-white dark:bg-[#0B1117] text-center"
+          style={{ borderTop: '2px solid rgba(193, 188, 188, 0.16)' }}
+        >
+          <div className="max-w-[1280px] mx-auto flex flex-col items-center justify-center px-3 pt-5 pb-6 md:pb-5 text-sm">
+            <nav
+              className="ku-footer-legal-links text-slate-600 dark:text-slate-300"
+              aria-label="Legal pages"
+            >
+              <button type="button" onClick={() => navigate('about')}>
                 About Us
               </button>
-              <button type="button" onClick={() => navigate('policies')} className="hover:text-[var(--ku-primary)] transition">
+              <button type="button" onClick={() => navigate('policies')}>
+                Terms &amp; Conditions
+              </button>
+              <button type="button" onClick={() => navigate('policies')}>
                 Privacy Policy
               </button>
-              <button type="button" onClick={() => navigate('policies')} className="hover:text-[var(--ku-primary)] transition">
+              <button type="button" onClick={() => navigate('policies')}>
                 Refund &amp; Return Policy
               </button>
-              <button type="button" onClick={() => navigate('contact')} className="hover:text-[var(--ku-primary)] transition">
+              <button type="button" onClick={() => navigate('contact')}>
                 Contact Us
               </button>
-            </div>
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
-              সর্বস্বত্ব সংরক্ষিত © {new Date().getFullYear()}{' '}
-              <span className="font-extrabold text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)]">
-                {settings.storeName}
+            </nav>
+
+            <div className="mt-2 text-center tracking-wide text-black dark:text-slate-100 text-sm">
+              <span>© {new Date().getFullYear()} {settings.storeName} · All Rights Reserved | Developed By </span>
+              <span className="font-bold text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)]">
+                Tech Team
               </span>
-            </p>
+            </div>
           </div>
         </div>
       </footer>

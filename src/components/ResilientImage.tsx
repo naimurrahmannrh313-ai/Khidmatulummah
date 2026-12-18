@@ -13,6 +13,30 @@ interface ResilientImageProps {
   priority?: boolean;
 }
 
+export function resolveAppAssetUrl(url?: string): string | undefined {
+  if (!url) return undefined;
+  const trimmed = url.trim();
+  if (!trimmed) return undefined;
+  if (/^(https?:|data:|blob:|\/\/)/i.test(trimmed)) {
+    return trimmed;
+  }
+  const base = import.meta.env.BASE_URL || '/';
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  if (normalizedBase !== '/' && trimmed.startsWith(normalizedBase)) {
+    return trimmed;
+  }
+  if (
+    trimmed.startsWith('/src/assets/') ||
+    trimmed.startsWith('/assets/') ||
+    trimmed === '/icon.svg' ||
+    trimmed === '/apple-touch-icon.png' ||
+    trimmed.startsWith('/pwa-')
+  ) {
+    return `${normalizedBase}${trimmed.slice(1)}`;
+  }
+  return trimmed;
+}
+
 export const ResilientImage: React.FC<ResilientImageProps> = ({
   src,
   variants,
@@ -23,7 +47,9 @@ export const ResilientImage: React.FC<ResilientImageProps> = ({
   style,
   priority = false,
 }) => {
-  const effectiveSrc = src || variants?.detail || variants?.card || variants?.highRes || variants?.thumbnail;
+  const effectiveSrc = resolveAppAssetUrl(
+    src || variants?.detail || variants?.card || variants?.highRes || variants?.thumbnail
+  );
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -45,19 +71,25 @@ export const ResilientImage: React.FC<ResilientImageProps> = ({
     );
   }
 
+  const avifSrc = resolveAppAssetUrl(variants?.avifUrl);
+  const mobileSrc = resolveAppAssetUrl(variants?.mobile);
+  const cardSrc = resolveAppAssetUrl(variants?.card);
+  const detailSrc = resolveAppAssetUrl(variants?.detail);
+  const highResSrc = resolveAppAssetUrl(variants?.highRes);
+
   const webpSrcSet = [
-    variants?.mobile ? `${variants.mobile} 480w` : '',
-    variants?.card ? `${variants.card} 600w` : '',
-    variants?.detail ? `${variants.detail} 1200w` : '',
-    variants?.highRes ? `${variants.highRes} 1800w` : '',
+    mobileSrc ? `${mobileSrc} 480w` : '',
+    cardSrc ? `${cardSrc} 600w` : '',
+    detailSrc ? `${detailSrc} 1200w` : '',
+    highResSrc ? `${highResSrc} 1800w` : '',
   ]
     .filter(Boolean)
     .join(', ');
 
-  if (variants && (variants.avifUrl || webpSrcSet)) {
+  if (variants && (avifSrc || webpSrcSet)) {
     return (
       <picture className="block w-full h-full">
-        {variants.avifUrl && <source type="image/avif" srcSet={variants.avifUrl} />}
+        {avifSrc && <source type="image/avif" srcSet={avifSrc} />}
         {webpSrcSet && <source type="image/webp" srcSet={webpSrcSet} sizes={sizes} />}
         <img
           src={effectiveSrc}

@@ -203,31 +203,51 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
     const orderCode = `KU-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 89)}`;
 
     try {
-      const payResp = await fetch('/api/payment/initiate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          orderCode,
-          amount: grandTotal,
-          method: paymentMethod,
-          customerPhone: phone.trim(),
-        }),
-      });
-      const payData = (await payResp.json()) as {
+      let payData: {
         mode?: string;
         paymentStatus?: 'cod_pending' | 'paid' | 'pending';
         txId?: string;
         paymentVerifiedToken?: string;
         error?: string;
-      };
+      } = {};
+      let payOk = false;
 
-      if (!payResp.ok || !payData.paymentVerifiedToken) {
-        setErrorMsg(
-          payData.error ||
-            'Selected online payment gateway requires live merchant credentials on the server. Please select Cash on Delivery.'
-        );
-        setSubmitting(false);
-        return;
+      try {
+        const payResp = await fetch('/api/payment/initiate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            orderCode,
+            amount: grandTotal,
+            method: paymentMethod,
+            customerPhone: phone.trim(),
+          }),
+        });
+        const contentType = payResp.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          payData = (await payResp.json()) as typeof payData;
+          payOk = payResp.ok && Boolean(payData.paymentVerifiedToken);
+        }
+      } catch {
+        payOk = false;
+      }
+
+      if (!payOk) {
+        if (paymentMethod === 'cod') {
+          payData = {
+            mode: 'cod',
+            paymentStatus: 'cod_pending',
+            txId: '',
+            paymentVerifiedToken: '',
+          };
+        } else {
+          setErrorMsg(
+            payData.error ||
+              'Online payment gateway requires a live backend server. Please select Cash on Delivery (COD).'
+          );
+          setSubmitting(false);
+          return;
+        }
       }
 
       const initialStatus = paymentMethod === 'cod' ? 'Order Placed' : 'Pending Confirmation';
