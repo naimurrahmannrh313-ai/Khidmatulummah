@@ -4,9 +4,13 @@ import {
   CalendarClock,
   Camera,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Film,
   FlaskConical,
   Heart,
+  Home,
+  Image as ImageIcon,
   MessageCircle,
   Minus,
   PackageCheck,
@@ -30,8 +34,11 @@ import {
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { createSubscription, submitProductReviewWithMedia } from '../lib/firestoreStore.ts';
+import { filterVisibleCoupons, type VoucherViewerContext } from '../lib/userRanks.ts';
+import { getBestProductPromoEstimate } from '../lib/voucherStorage.ts';
 import { buildStorefrontProductWhatsAppOrderMessage } from '../lib/whatsappChatOrderParser.ts';
 import type {
+  Coupon,
   CustomerReviewMedia,
   Product,
   ProductBatch,
@@ -48,6 +55,7 @@ import {
 import { ProductCard } from './ProductCard.tsx';
 import { extractVimeoId, extractYouTubeId } from './ProductMediaGallery.tsx';
 import { ResilientImage } from './ResilientImage.tsx';
+import { VoucherStrip } from './VoucherStrip.tsx';
 
 interface ProductDetailViewProps {
   product: Product;
@@ -56,6 +64,10 @@ interface ProductDetailViewProps {
   allProducts: Product[];
   reviews: ProductReview[];
   batches: ProductBatch[];
+  coupons?: Coupon[];
+  appliedCoupon?: Coupon | null;
+  voucherViewer?: VoucherViewerContext | null;
+  cartCount?: number;
   user: User | null;
   aiEnabled: boolean;
   whatsappNumber?: string;
@@ -70,6 +82,9 @@ interface ProductDetailViewProps {
   onToggleCompare?: (product: Product) => void;
   onAddToCart: (product: Product, variant: ProductVariant, qty: number) => void;
   onBuyNow: (product: Product, variant: ProductVariant, qty: number) => void;
+  onApplyCoupon?: (coupon: Coupon | null) => void;
+  onOpenCart?: () => void;
+  onNavigateCheckout?: () => void;
   onSelectProduct: (product: Product) => void;
   onQuickView?: (product: Product) => void;
   onNavigateTrace: (batchNumber: string) => void;
@@ -84,6 +99,10 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   allProducts,
   reviews,
   batches,
+  coupons = [],
+  appliedCoupon = null,
+  voucherViewer = null,
+  cartCount = 0,
   user,
   aiEnabled,
   whatsappNumber = '8801918335661',
@@ -98,6 +117,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   onToggleCompare,
   onAddToCart,
   onBuyNow,
+  onApplyCoupon,
+  onOpenCart,
+  onNavigateCheckout,
   onSelectProduct,
   onQuickView,
   onNavigateTrace,
@@ -123,13 +145,20 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   const [shareCopied, setShareCopied] = useState(false);
   const [justAddedCart, setJustAddedCart] = useState(false);
   const [confirmDeleteInline, setConfirmDeleteInline] = useState(false);
+  const [showAllOptionsModal, setShowAllOptionsModal] = useState(false);
+  const [mediaQuality, setMediaQuality] = useState<'1080p HD' | '720p HD' | '480p SD' | 'Auto'>('1080p HD');
+  const [imageQuality, setImageQuality] = useState<'HQ' | 'SD'>('HQ');
+  const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
+  const [hqLightboxOpen, setHqLightboxOpen] = useState(false);
+  const touchStartXRef = useRef<number | null>(null);
+  const vouchersSectionRef = useRef<HTMLDivElement | null>(null);
 
   // Optional subscription toggle
   const [showSubscribePanel, setShowSubscribePanel] = useState(false);
   const [subFreq, setSubFreq] = useState<'weekly' | 'monthly'>('monthly');
   const [subNotice, setSubNotice] = useState('');
 
-  // Exact HunterGadgets clean tab bar underneath (`বিবরণ`, `ল্যাব ও ডেলিভারি`, `রিভিউ`)
+  // Clean tab bar underneath (`বিবরণ`, `ল্যাব ও ডেলিভারি`, `রিভিউ`)
   const [activeTab, setActiveTab] = useState<'description' | 'lab' | 'reviews'>('description');
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const labProfile = computeProductLabProfile(product);
@@ -217,6 +246,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
       kind: 'photo' | 'video';
       mediaType?: string;
       url: string;
+      highResUrl?: string;
       thumb: string;
     }> = [];
     const seen = new Set<string>();
@@ -242,6 +272,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
         kind: isVid ? 'video' : 'photo',
         mediaType: m.media_type,
         url: m.file_url,
+        highResUrl: m.variants?.highRes || m.variants?.detail || m.file_url,
         thumb: m.thumbnail_url || m.variants?.thumbnail || m.file_url,
       });
     }
@@ -253,8 +284,22 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
         id: `img-${idx}`,
         kind: 'photo',
         url: imgUrl,
+        highResUrl: imgUrl,
         thumb: imgUrl,
       });
+    }
+
+    for (const [vIdx, v] of (product.variants || []).entries()) {
+      if (v.image && !seen.has(v.image)) {
+        seen.add(v.image);
+        items.push({
+          id: `var-img-${v.id || vIdx}`,
+          kind: 'photo',
+          url: v.image,
+          highResUrl: v.image,
+          thumb: v.image,
+        });
+      }
     }
 
     if (product.videoUrl && !seen.has(product.videoUrl)) {
@@ -274,6 +319,11 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   }, [product, productMedia]);
 
   const activeMedia = galleryItems[activeGalleryIdx] || galleryItems[0];
+  const firstVideoIdx = galleryItems.findIndex((g) => g.kind === 'video');
+  const firstPhotoIdx = galleryItems.findIndex((g) => g.kind === 'photo');
+  const hasProductVideo = firstVideoIdx >= 0;
+  const activeDisplayImageUrl =
+    imageQuality === 'HQ' ? activeMedia.highResUrl || activeMedia.url : activeMedia.url;
   const productBatches = batches.filter((b) => b.productId === product.id);
   const productReviews = reviews.filter((r) => r.productId === product.id && r.approved);
   const approvedProductReviewMedia = reviewMedia.filter(
@@ -320,6 +370,49 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
       ? { ...selectedVariant, salePrice: effectiveUnitPrice }
       : selectedVariant;
   const soldCountEstimate = Math.max(12, Math.round((product.reviewCount || 8) * (product.bestSeller ? 5.2 : 3.4)));
+
+  const visibleVouchersForPdp = useMemo(
+    () => filterVisibleCoupons(coupons, voucherViewer, true),
+    [coupons, voucherViewer]
+  );
+
+  const bestPromoEstimate = useMemo(
+    () => getBestProductPromoEstimate(coupons, effectiveUnitPrice * qty, voucherViewer),
+    [coupons, effectiveUnitPrice, qty, voucherViewer]
+  );
+  const regularTotal = selectedVariant.regularPrice * qty;
+  const saleTotal = effectiveUnitPrice * qty;
+  const promoSavingsAmount =
+    bestPromoEstimate?.savings ||
+    (regularTotal > saleTotal ? regularTotal - saleTotal : 0);
+
+  const handleSelectVariantOption = (variant: ProductVariant, idx: number) => {
+    setSelectedVariant(variant);
+    if (variant.image) {
+      const matchedIdx = galleryItems.findIndex((g) => g.url === variant.image || g.thumb === variant.image);
+      if (matchedIdx >= 0) setActiveGalleryIdx(matchedIdx);
+    } else if (galleryItems.length > 1) {
+      setActiveGalleryIdx(idx % galleryItems.length);
+    }
+  };
+
+  const handleTouchStartGallery = (e: React.TouchEvent<HTMLDivElement>) => {
+    touchStartXRef.current = e.touches[0]?.clientX ?? null;
+  };
+
+  const handleTouchEndGallery = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (touchStartXRef.current === null || galleryItems.length <= 1) return;
+    const endX = e.changedTouches[0]?.clientX ?? touchStartXRef.current;
+    const diff = touchStartXRef.current - endX;
+    if (Math.abs(diff) > 36) {
+      setActiveGalleryIdx((prev) =>
+        diff > 0
+          ? (prev + 1) % galleryItems.length
+          : (prev - 1 + galleryItems.length) % galleryItems.length
+      );
+    }
+    touchStartXRef.current = null;
+  };
 
   const handleGalleryMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -452,10 +545,13 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
     })
   )}`;
 
+  const visibleOptionTiles = variantsToShow.slice(0, 5);
+  const overflowOptionCount = Math.max(0, variantsToShow.length - 5);
+
   return (
-    <div className="max-w-[1280px] w-full mx-auto px-3 sm:px-4 py-4 md:py-6 pb-20 md:pb-12">
-      {/* Compact Breadcrumb Row */}
-      <div className="mx-auto max-w-[1120px] mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+    <div className="max-w-[1280px] w-full mx-auto px-0 sm:px-4 py-0 sm:py-6 pb-20 md:pb-12">
+      {/* Compact Breadcrumb Row (Desktop & Tablet) */}
+      <div className="mx-auto max-w-[1120px] mb-3 hidden sm:flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
@@ -477,7 +573,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
 
       {/* Admin / Owning Merchant Quick Edit & Delete Strip */}
       {canEditProduct && (onEditProduct || onDeleteProduct) && (
-        <div className="mx-auto max-w-[1120px] mb-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111923] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+        <div className="mx-auto max-w-[1120px] mx-3 sm:mx-auto mt-3 sm:mt-0 mb-3 sm:mb-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111923] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
             <ShieldCheck className="h-4 w-4 text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)] shrink-0" />
             <span>Admin / Merchant Controls</span>
@@ -528,18 +624,20 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
         </div>
       )}
 
-      {/* Exact HunterGadgets Floating White Sheet Card */}
-      <div className="mx-auto w-full max-w-[760px] bg-white dark:bg-[#111923] px-4 pb-8 pt-4 text-[#080b35] dark:text-slate-100 md:max-w-[1120px] md:rounded-[28px] md:px-8 md:pb-12 md:pt-8 md:shadow-[0_20px_70px_rgba(15,23,42,0.08)] border border-slate-100 dark:border-slate-800">
-        <div className="grid gap-7 md:grid-cols-[minmax(0,1fr)_minmax(360px,0.9fr)] md:items-start">
-          {/* LEFT: Square Hover-Zoom Studio Gallery + Thumbnail Strip */}
-          <div>
+      {/* Clean Modern E-Commerce Product Sheet */}
+      <div className="mx-auto w-full max-w-[760px] bg-white dark:bg-[#111923] px-0 pb-8 pt-1 text-[#080b35] dark:text-slate-100 md:max-w-[1120px] sm:rounded-[28px] sm:px-6 md:px-8 sm:pb-12 sm:pt-7 sm:shadow-[0_20px_70px_rgba(15,23,42,0.08)] sm:border border-slate-100 dark:border-slate-800">
+        <div className="grid gap-5 sm:gap-7 md:grid-cols-[minmax(0,1fr)_minmax(370px,0.95fr)] md:items-start">
+          {/* LEFT: Crisp Framed Swipeable Gallery + Right-Corner Circular Quality & HQ Video Buttons */}
+          <div className="px-3 sm:px-0 pt-2 sm:pt-0">
             <div
+              onTouchStart={handleTouchStartGallery}
+              onTouchEnd={handleTouchEndGallery}
               onMouseEnter={() => activeMedia.kind === 'photo' && setZoomHovered(true)}
               onMouseLeave={() => setZoomHovered(false)}
               onMouseMove={handleGalleryMouseMove}
-              className="group relative overflow-hidden rounded-3xl bg-slate-50 dark:bg-slate-800/70 shadow-[0_18px_50px_rgba(91,24,223,0.08)] md:cursor-zoom-in"
+              className="group relative overflow-hidden rounded-2xl sm:rounded-3xl border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900 p-1.5 sm:p-2 shadow-[0_14px_40px_rgba(15,23,42,0.07)] md:cursor-zoom-in"
             >
-              <div className="relative aspect-square">
+              <div className="relative aspect-square overflow-hidden rounded-xl sm:rounded-2xl bg-slate-50 dark:bg-slate-800/80">
                 {activeMedia.kind === 'video' ? (
                   (() => {
                     const ytId = extractYouTubeId(activeMedia.url);
@@ -547,8 +645,15 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                     if (ytId) {
                       return (
                         <iframe
-                          src={`https://www.youtube.com/embed/${ytId}`}
+                          src={`https://www.youtube.com/embed/${ytId}?autoplay=1&rel=0&vq=${
+                            mediaQuality === '1080p HD'
+                              ? 'hd1080'
+                              : mediaQuality === '720p HD'
+                                ? 'hd720'
+                                : 'large'
+                          }`}
                           title={product.name}
+                          allow="autoplay; fullscreen"
                           allowFullScreen
                           className="w-full h-full border-0"
                         />
@@ -557,8 +662,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                     if (vmId) {
                       return (
                         <iframe
-                          src={`https://player.vimeo.com/video/${vmId}`}
+                          src={`https://player.vimeo.com/video/${vmId}?autoplay=1`}
                           title={product.name}
+                          allow="autoplay; fullscreen"
                           allowFullScreen
                           className="w-full h-full border-0"
                         />
@@ -566,10 +672,13 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                     }
                     return (
                       <video
+                        key={`${activeMedia.url}-${mediaQuality}`}
                         src={activeMedia.url}
                         poster={activeMedia.thumb}
                         controls
+                        autoPlay
                         playsInline
+                        preload="auto"
                         className="w-full h-full object-contain bg-black"
                       />
                     );
@@ -578,62 +687,242 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                   <div
                     className="w-full h-full transition-transform duration-200 ease-out"
                     style={{
-                      transform: zoomHovered ? 'scale(1.65)' : 'scale(1)',
+                      transform: zoomHovered ? 'scale(1.55)' : 'scale(1)',
                       transformOrigin: `${zoomOrigin.x}% ${zoomOrigin.y}%`,
                     }}
                   >
                     <ResilientImage
-                      src={activeMedia.url}
+                      src={activeDisplayImageUrl}
                       alt={product.name}
                       fallbackLabel={product.name}
                       className="w-full h-full object-cover"
                     />
                   </div>
                 )}
+
+                {/* Floating Circular Top-Left Home / Back Button */}
+                <button
+                  type="button"
+                  onClick={onBack}
+                  aria-label="Back to Storefront"
+                  className="absolute left-3 top-3 z-10 grid h-9 w-9 place-items-center rounded-full bg-black/45 text-white backdrop-blur-xs border border-white/15 transition hover:bg-black/70"
+                >
+                  <Home className="h-4 w-4" />
+                </button>
+
+                {/* Floating Circular Top-Right Cart & Share Buttons */}
+                <div className="absolute right-3 top-3 z-10 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onOpenCart?.()}
+                    aria-label="Open Cart"
+                    className="relative grid h-9 w-9 place-items-center rounded-full bg-black/45 text-white backdrop-blur-xs border border-white/15 transition hover:bg-black/70"
+                  >
+                    <ShoppingCart className="h-4 w-4" />
+                    {cartCount > 0 && (
+                      <span className="absolute -top-1 -right-1 h-4 min-w-4 px-1 rounded-full bg-[#F56B01] text-white text-[10px] font-black flex items-center justify-center tabular-nums">
+                        {cartCount}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleShare}
+                    aria-label="Share product"
+                    className="grid h-9 w-9 place-items-center rounded-full bg-black/45 text-white backdrop-blur-xs border border-white/15 transition hover:bg-black/70"
+                  >
+                    {shareCopied ? <Check className="h-4 w-4 text-emerald-300" /> : <Share2 className="h-4 w-4" />}
+                  </button>
+                </div>
+
+                {/* Desktop Left / Right Carousel Arrows */}
+                {galleryItems.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      aria-label="Previous image"
+                      onClick={() =>
+                        setActiveGalleryIdx((i) => (i - 1 + galleryItems.length) % galleryItems.length)
+                      }
+                      className="hidden sm:grid absolute left-3 top-1/2 -translate-y-1/2 z-10 h-8 w-8 place-items-center rounded-full bg-black/45 text-white opacity-0 group-hover:opacity-100 transition hover:bg-black/75"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Next image"
+                      onClick={() => setActiveGalleryIdx((i) => (i + 1) % galleryItems.length)}
+                      className="hidden sm:grid absolute right-3 top-1/2 -translate-y-1/2 z-10 h-8 w-8 place-items-center rounded-full bg-black/45 text-white opacity-0 group-hover:opacity-100 transition hover:bg-black/75"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </>
+                )}
+
+                {/* Bottom-Center 1/N Image Counter Pill */}
+                <span className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-10 rounded-full bg-black/55 backdrop-blur-xs px-3 py-0.5 text-xs font-bold text-white tabular-nums border border-white/15">
+                  {activeGalleryIdx + 1}/{galleryItems.length}
+                </span>
+
+                {/* Bottom-Right Corner Circular Controls: Quality (HD/Resolution) + High-Quality Video / Photo Button */}
+                <div
+                  className="absolute bottom-3 right-3 z-20 flex items-center gap-2"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {qualityMenuOpen && (
+                    <div className="absolute bottom-12 right-0 w-44 rounded-2xl border border-white/20 bg-slate-950/92 text-white backdrop-blur-md p-2.5 shadow-2xl space-y-2 text-[11px]">
+                      <div className="flex items-center justify-between px-1 pb-1 border-b border-white/10">
+                        <span className="font-bold text-slate-300 uppercase tracking-wider text-[10px]">
+                          {activeMedia.kind === 'video' ? 'Video Quality' : 'Media Quality'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setQualityMenuOpen(false)}
+                          className="text-slate-400 hover:text-white"
+                          aria-label="Close quality menu"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      {activeMedia.kind === 'video' ? (
+                        <div className="space-y-1">
+                          {(['1080p HD', '720p HD', '480p SD', 'Auto'] as const).map((q) => (
+                            <button
+                              key={q}
+                              type="button"
+                              onClick={() => {
+                                setMediaQuality(q);
+                                setQualityMenuOpen(false);
+                              }}
+                              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg font-bold transition ${
+                                mediaQuality === q
+                                  ? 'bg-[var(--ku-primary)] text-white'
+                                  : 'text-slate-200 hover:bg-white/10'
+                              }`}
+                            >
+                              <span>{q}</span>
+                              {mediaQuality === q && <Check className="h-3 w-3" />}
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="space-y-1">
+                          {(['HQ', 'SD'] as const).map((iq) => (
+                            <button
+                              key={iq}
+                              type="button"
+                              onClick={() => {
+                                setImageQuality(iq);
+                                setQualityMenuOpen(false);
+                              }}
+                              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg font-bold transition ${
+                                imageQuality === iq
+                                  ? 'bg-[var(--ku-primary)] text-white'
+                                  : 'text-slate-200 hover:bg-white/10'
+                              }`}
+                            >
+                              <span>{iq === 'HQ' ? 'HQ Crisp Photo' : 'SD Data Saver'}</span>
+                              {imageQuality === iq && <Check className="h-3 w-3" />}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQualityMenuOpen(false);
+                              setHqLightboxOpen(true);
+                            }}
+                            className="w-full flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold text-emerald-300 hover:bg-white/10"
+                          >
+                            <ZoomIn className="h-3 w-3" />
+                            Full HQ View
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Circular Quality Button (HD / 1080p / HQ) */}
+                  <button
+                    type="button"
+                    onClick={() => setQualityMenuOpen((o) => !o)}
+                    aria-label="Select photo or video quality"
+                    title="Media & Video Quality"
+                    className="grid h-10 w-10 place-items-center rounded-full bg-black/60 hover:bg-black/80 text-white backdrop-blur-md border border-white/30 shadow-lg transition active:scale-95"
+                  >
+                    <span className="text-[10px] font-black tracking-tight leading-none">
+                      {activeMedia.kind === 'video'
+                        ? mediaQuality === '1080p HD'
+                          ? '1080p'
+                          : mediaQuality === '720p HD'
+                            ? '720p'
+                            : mediaQuality === '480p SD'
+                              ? '480p'
+                              : 'Auto'
+                        : imageQuality === 'HQ'
+                          ? 'HD'
+                          : 'SD'}
+                    </span>
+                  </button>
+
+                  {/* Circular High-Quality Video / Photo Button in Right Corner */}
+                  {hasProductVideo && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activeMedia.kind === 'video') {
+                          setActiveGalleryIdx(firstPhotoIdx >= 0 ? firstPhotoIdx : 0);
+                        } else {
+                          setMediaQuality('1080p HD');
+                          setActiveGalleryIdx(firstVideoIdx);
+                        }
+                      }}
+                      aria-label={
+                        activeMedia.kind === 'video'
+                          ? 'Switch to HD Product Photo'
+                          : 'Watch High Quality Product Video'
+                      }
+                      title={
+                        activeMedia.kind === 'video'
+                          ? 'View HD Product Photo'
+                          : 'Play HD Product Video'
+                      }
+                      className="relative grid h-10 w-10 place-items-center rounded-full text-white backdrop-blur-md border border-white/35 shadow-lg transition hover:scale-105 active:scale-95"
+                      style={{
+                        backgroundColor:
+                          activeMedia.kind === 'video'
+                            ? 'rgba(15, 23, 42, 0.78)'
+                            : 'var(--ku-primary, #16a34a)',
+                      }}
+                    >
+                      {activeMedia.kind === 'video' ? (
+                        <ImageIcon className="h-4.5 w-4.5" />
+                      ) : (
+                        <>
+                          <Play className="h-4 w-4 fill-white ml-0.5" />
+                          <span className="absolute -top-1 -right-1 rounded-full bg-amber-400 text-[#081149] text-[8px] font-black px-1 leading-tight shadow-xs">
+                            HQ
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
-
-              {/* Top-Left Discount Badge */}
-              {discountPct > 0 && !outOfStock && (
-                <span className="pointer-events-none absolute left-3 top-3 z-10 rounded-xl bg-black text-white px-2.5 py-1 text-xs font-black shadow-sm tabular-nums">
-                  -{discountPct}%
-                </span>
-              )}
-
-              {/* Top-Right Circular Wishlist Heart Button (Exact HunterGadgets) */}
-              <button
-                type="button"
-                onClick={() => onToggleWishlist(product.id)}
-                aria-label="Add to wishlist"
-                aria-pressed={wishlist.includes(product.id)}
-                className="absolute right-3 top-3 z-10 grid h-9 w-9 place-items-center rounded-full bg-white/85 dark:bg-slate-900/85 shadow-sm backdrop-blur transition hover:scale-105 hover:bg-white"
-              >
-                <Heart
-                  className={`h-4 w-4 transition ${
-                    wishlist.includes(product.id) ? 'fill-rose-600 text-rose-600' : 'text-slate-400'
-                  }`}
-                />
-              </button>
-
-              {/* Bottom-Right Subtle Zoom Indicator */}
-              {activeMedia.kind === 'photo' && (
-                <span className="pointer-events-none absolute bottom-4 right-4 hidden md:grid h-9 w-9 place-items-center rounded-full bg-black/55 text-white opacity-85 transition group-hover:opacity-0">
-                  <ZoomIn className="h-4 w-4" />
-                </span>
-              )}
             </div>
 
-            {/* Thumbnail Strip (h-20 w-20 rounded-xl) */}
+            {/* Desktop / Tablet Thumbnail Strip */}
             {galleryItems.length > 1 && (
-              <div className="mt-3 flex flex-wrap gap-2.5">
+              <div className="mt-3 px-4 sm:px-0 hidden sm:flex flex-wrap gap-2">
                 {galleryItems.map((item, idx) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => setActiveGalleryIdx(idx)}
                     aria-label={`${product.name} image ${idx + 1}`}
-                    className={`relative h-20 w-20 overflow-hidden rounded-xl border bg-slate-50 dark:bg-slate-800 transition ${
+                    className={`relative h-16 w-16 overflow-hidden rounded-xl border-2 bg-slate-50 dark:bg-slate-800 transition ${
                       activeGalleryIdx === idx
-                        ? 'border-black dark:border-white ring-1 ring-black/20'
+                        ? 'border-[var(--ku-primary)] shadow-xs'
                         : 'border-transparent hover:border-slate-300'
                     }`}
                   >
@@ -653,104 +942,254 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
             )}
           </div>
 
-          {/* RIGHT: Sticky HunterGadgets Purchase Module */}
-          <div className="md:sticky md:top-24">
-            {/* Stock Status + QR Lot + Star Rating Header */}
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <span className={`ku-status-pill ${outOfStock ? 'ku-status-cancel' : 'ku-status-complete'}`}>
-                <PackageCheck className="h-3.5 w-3.5" />
-                {outOfStock ? 'স্টক শেষ' : `${selectedVariant.stock} স্টকে আছে`}
-              </span>
-
-              <div className="flex items-center gap-2.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('reviews');
-                    tabsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  }}
-                  className="inline-flex items-center gap-1 font-bold text-[var(--ku-body)] hover:underline"
-                >
-                  <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
-                  <span>{product.rating.toFixed(1)}</span>
-                  <span className="text-[var(--ku-muted)]">({product.reviewCount})</span>
-                </button>
-                {productBatches.length > 0 && (
+          {/* RIGHT: Reference-Matched Price, Promo Callout, Title, Rating & Product Options */}
+          <div className="px-4 sm:px-0 md:sticky md:top-24">
+            <div className="space-y-4">
+              {/* Promo Savings Line + Hero Price + Right Wishlist/Share Row */}
+              <div>
+                {promoSavingsAmount > 0 && (
                   <button
                     type="button"
-                    onClick={() => onNavigateTrace(productBatches[0].batchNumber)}
-                    className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)] hover:underline"
+                    onClick={() =>
+                      vouchersSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                    }
+                    className="inline-flex items-center gap-1.5 text-sm font-bold text-[#F97316] dark:text-amber-400 hover:underline tabular-nums mb-1"
                   >
-                    <QrCode className="h-3.5 w-3.5" />
-                    QR
+                    <span>
+                      ৳ {promoSavingsAmount.toLocaleString()} off with Promo
+                    </span>
+                    {bestPromoEstimate && (
+                      <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-orange-50 dark:bg-orange-950/50 border border-orange-200 dark:border-orange-800">
+                        {bestPromoEstimate.coupon.code}
+                      </span>
+                    )}
                   </button>
                 )}
-              </div>
-            </div>
 
-            <div className="space-y-4">
-              {/* Product Title + Price + Sold Count */}
-              <div>
-                <h1 className="text-xl font-black leading-snug text-[#081149] dark:text-[#E8EDF8] sm:text-2xl">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span
+                      className="text-[28px] sm:text-3xl font-black tracking-tight tabular-nums"
+                      style={{ color: 'var(--ku-primary, #16a34a)' }}
+                    >
+                      ৳ {saleTotal.toLocaleString()}
+                    </span>
+                    {regularTotal > saleTotal && (
+                      <span className="text-sm sm:text-base font-medium text-slate-400 line-through tabular-nums">
+                        ৳{regularTotal.toLocaleString()}
+                      </span>
+                    )}
+                    {discountPct > 0 && !outOfStock && (
+                      <span
+                        className="rounded px-1.5 py-0.5 text-xs font-bold tabular-nums"
+                        style={{
+                          backgroundColor: 'color-mix(in srgb, var(--ku-primary, #16a34a) 11%, #ffffff)',
+                          color: 'var(--ku-primary, #16a34a)',
+                        }}
+                      >
+                        -{discountPct}%
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Right-aligned Wishlist Heart & Share Action Icons */}
+                  <div className="flex items-center gap-3 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onToggleWishlist(product.id)}
+                      aria-label="Add to wishlist"
+                      aria-pressed={wishlist.includes(product.id)}
+                      className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                    >
+                      <Heart
+                        className={`h-5 w-5 transition ${
+                          wishlist.includes(product.id)
+                            ? 'fill-rose-600 text-rose-600'
+                            : 'text-slate-400 hover:text-rose-500'
+                        }`}
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleShare}
+                      aria-label="Copy product link"
+                      className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                    >
+                      {shareCopied ? (
+                        <Check className="h-5 w-5 text-emerald-600" />
+                      ) : (
+                        <Share2 className="h-5 w-5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {matchedBulkTier && (
+                  <p className="mt-1 text-xs font-bold text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)]">
+                    (৳{effectiveUnitPrice.toLocaleString()}/{product.unitLabel || 'pack'} পাইকারি রেট প্রযোজ্য)
+                  </p>
+                )}
+
+                <h1 className="mt-2 text-base sm:text-xl font-bold leading-snug text-[#081149] dark:text-[#E8EDF8]">
                   {product.name}
                 </h1>
                 {product.bengaliName && (
-                  <p className="mt-0.5 text-sm font-medium text-[var(--ku-muted)]">
+                  <p className="mt-0.5 text-xs sm:text-sm font-medium text-[var(--ku-muted)]">
                     {product.bengaliName}
                   </p>
                 )}
 
-                <div className="mt-2.5 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-                  <span className="text-3xl font-black tracking-tight text-[#081149] dark:text-[#E8EDF8] tabular-nums">
-                    ৳{(effectiveUnitPrice * qty).toLocaleString()}
-                  </span>
-                  {selectedVariant.regularPrice > effectiveUnitPrice && (
-                    <span className="text-base font-semibold text-[var(--ku-muted)] line-through tabular-nums">
-                      ৳{(selectedVariant.regularPrice * qty).toLocaleString()}
-                    </span>
-                  )}
-                  {matchedBulkTier && (
-                    <span className="text-xs font-bold text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)]">
-                      (৳{effectiveUnitPrice.toLocaleString()}/{product.unitLabel || 'pack'} পাইকারি রেট)
-                    </span>
-                  )}
-                </div>
-
-                <p className="mt-1.5 flex items-center gap-1.5 text-xs font-semibold text-[var(--ku-muted)] tabular-nums">
-                  <Tag className="h-3.5 w-3.5" />
-                  {soldCountEstimate} Sold · {product.originRegion || labProfile.originRegion}
-                </p>
-              </div>
-
-              {/* Clean Pack Weight / Variant Selector */}
-              {variantsToShow.length > 0 && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-[var(--ku-body)]">
-                      পরিমাণ / প্যাক সাইজ:{' '}
-                      <strong className="text-[#081149] dark:text-[#E8EDF8]">{selectedVariant.weight}</strong>
+                {/* Star Rating + Review Count + Sold & QR */}
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('reviews');
+                        tabsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}
+                      className="inline-flex items-center gap-1 hover:underline"
+                    >
+                      <span className="flex items-center gap-0.5">
+                        {Array.from({ length: 5 }).map((_, i) => (
+                          <Star
+                            key={i}
+                            className={`h-3.5 w-3.5 ${
+                              i < Math.round(product.rating)
+                                ? 'fill-amber-400 text-amber-400'
+                                : 'text-slate-200 dark:text-slate-700'
+                            }`}
+                          />
+                        ))}
+                      </span>
+                      <span className="font-bold text-[#081149] dark:text-white ml-0.5">
+                        {Number.isInteger(product.rating) ? product.rating : product.rating.toFixed(1)}
+                      </span>
+                      <span className="text-[var(--ku-muted)]">({product.reviewCount})</span>
+                    </button>
+                    <span className="text-slate-300 dark:text-slate-700">·</span>
+                    <span className="inline-flex items-center gap-1 text-[var(--ku-muted)] tabular-nums">
+                      <Tag className="h-3 w-3" />
+                      {soldCountEstimate} Sold
                     </span>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {variantsToShow.map((variant) => {
+
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`ku-status-pill ${outOfStock ? 'ku-status-cancel' : 'ku-status-complete'}`}
+                    >
+                      <PackageCheck className="h-3 w-3" />
+                      {outOfStock ? 'স্টক শেষ' : `${selectedVariant.stock} স্টকে`}
+                    </span>
+                    {productBatches.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTrace(productBatches[0].batchNumber)}
+                        className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)] hover:underline"
+                      >
+                        <QrCode className="h-3.5 w-3.5" />
+                        QR
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Product Options Horizontal Thumbnail Selector (Crisp Framed Variant Tiles) */}
+              {variantsToShow.length > 0 && (
+                <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40 p-3.5 space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllOptionsModal(true)}
+                    className="w-full flex items-center justify-between gap-2 text-left group"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 text-xs sm:text-sm">
+                      <span className="text-slate-500 dark:text-slate-400 shrink-0 font-medium">
+                        Product Options
+                      </span>
+                      <span className="font-bold text-[#081149] dark:text-white truncate">
+                        {selectedVariant.weight} · ৳{selectedVariant.salePrice.toLocaleString()}
+                      </span>
+                    </div>
+                    <ChevronRight className="h-4 w-4 text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200 shrink-0" />
+                  </button>
+
+                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                    {visibleOptionTiles.map((variant, idx) => {
                       const active = selectedVariant.id === variant.id;
                       const vOut = variant.stock <= 0;
+                      const thumbUrl =
+                        variant.image ||
+                        galleryItems[idx % galleryItems.length]?.thumb ||
+                        product.images?.[0] ||
+                        '';
+                      const isLastTileWithOverflow = idx === 4 && overflowOptionCount > 0;
                       return (
                         <button
                           key={variant.id}
                           type="button"
-                          onClick={() => setSelectedVariant(variant)}
-                          className={`px-3 py-2 rounded-xl border text-xs font-bold transition ${
+                          onClick={() => {
+                            if (isLastTileWithOverflow) {
+                              setShowAllOptionsModal(true);
+                            } else {
+                              handleSelectVariantOption(variant, idx);
+                            }
+                          }}
+                          className={`relative h-15 w-15 sm:h-16 sm:w-16 shrink-0 rounded-xl border-2 p-0.5 bg-white dark:bg-slate-800 transition ${
                             active
-                              ? 'border-[var(--ku-primary)] bg-[var(--ku-primary)] text-white shadow-xs'
-                              : 'border-[var(--ku-border)] bg-[var(--ku-surface-alt)] text-[var(--ku-text)] hover:border-[var(--ku-primary)]/45'
-                          } ${vOut ? 'opacity-50' : ''}`}
+                              ? 'border-[#F97316] shadow-xs'
+                              : 'border-slate-200 dark:border-slate-700 hover:border-slate-400'
+                          } ${vOut ? 'opacity-55' : ''}`}
+                          title={`${variant.weight} — ৳${variant.salePrice.toLocaleString()}`}
                         >
-                          {variant.weight} · ৳{variant.salePrice.toLocaleString()}
+                          <div className="relative h-full w-full overflow-hidden rounded-[8px] bg-slate-50 dark:bg-slate-900">
+                            <ResilientImage
+                              src={thumbUrl}
+                              alt={variant.weight}
+                              className="h-full w-full object-cover"
+                            />
+                            {!isLastTileWithOverflow && (
+                              <span className="absolute inset-x-0 bottom-0 bg-black/60 text-white text-[9px] font-bold px-1 py-0.5 truncate leading-none">
+                                {variant.weight}
+                              </span>
+                            )}
+                            {isLastTileWithOverflow && (
+                              <span className="absolute inset-0 bg-black/55 text-white text-xs font-black flex items-center justify-center">
+                                +{overflowOptionCount}
+                              </span>
+                            )}
+                          </div>
+                          {active && !isLastTileWithOverflow && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute right-0 top-0 h-3.5 w-3.5 bg-[#F97316] text-white flex items-center justify-center rounded-bl-md rounded-tr-[9px]"
+                            >
+                              <Check className="h-2.5 w-2.5 stroke-[3]" />
+                            </span>
+                          )}
                         </button>
                       );
                     })}
                   </div>
+                </div>
+              )}
+
+              {/* Collectible Store Vouchers Strip inside PDP (Strictly Filtered by Rank/New User/Hidden) */}
+              {visibleVouchersForPdp.length > 0 && (
+                <div
+                  ref={vouchersSectionRef}
+                  className="border-t border-slate-100 dark:border-slate-800 pt-3.5"
+                >
+                  <VoucherStrip
+                    coupons={coupons}
+                    appliedCoupon={appliedCoupon}
+                    viewer={voucherViewer}
+                    title="Collect Vouchers & Delivery Discounts"
+                    compact
+                    notchBgClass="bg-white dark:bg-[#111923]"
+                    onApplyVoucher={(c) => onApplyCoupon?.(c)}
+                    onNavigateCheckout={onNavigateCheckout}
+                  />
                 </div>
               )}
 
@@ -1391,6 +1830,106 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
             ))}
           </div>
         </section>
+      )}
+
+      {/* All Product Options Drawer / Modal */}
+      {showAllOptionsModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setShowAllOptionsModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#111923] border border-slate-200 dark:border-slate-700 p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div>
+                <h3 className="text-sm sm:text-base font-black text-[#081149] dark:text-white">
+                  Product Options ({variantsToShow.length})
+                </h3>
+                <p className="text-xs text-slate-500">Select pack weight or edition</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAllOptionsModal(false)}
+                aria-label="Close options"
+                className="h-8 w-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 max-h-[60vh] overflow-y-auto">
+              {variantsToShow.map((variant, idx) => {
+                const active = selectedVariant.id === variant.id;
+                const thumbUrl =
+                  variant.image ||
+                  galleryItems[idx % galleryItems.length]?.thumb ||
+                  product.images?.[0] ||
+                  '';
+                return (
+                  <button
+                    key={variant.id}
+                    type="button"
+                    onClick={() => {
+                      handleSelectVariantOption(variant, idx);
+                      setShowAllOptionsModal(false);
+                    }}
+                    className={`flex items-center gap-2.5 p-2 rounded-xl border-2 text-left transition ${
+                      active
+                        ? 'border-[#F97316] bg-orange-50/40 dark:bg-slate-800'
+                        : 'border-slate-200 dark:border-slate-700 hover:border-slate-400'
+                    }`}
+                  >
+                    <div className="h-12 w-12 rounded-lg overflow-hidden shrink-0 bg-slate-100">
+                      <ResilientImage src={thumbUrl} alt={variant.weight} className="h-full w-full object-cover" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-[#081149] dark:text-white truncate">
+                        {variant.weight}
+                      </p>
+                      <p className="text-xs font-black text-[var(--ku-primary)] tabular-nums">
+                        ৳{variant.salePrice.toLocaleString()}
+                      </p>
+                      <p className="text-[10px] text-slate-400">Stock: {variant.stock}</p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full HQ Photo Lightbox Modal */}
+      {hqLightboxOpen && activeMedia.kind === 'photo' && (
+        <div
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setHqLightboxOpen(false)}
+        >
+          <div
+            className="relative max-w-3xl w-full rounded-2xl overflow-hidden bg-black border border-white/15"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setHqLightboxOpen(false)}
+              aria-label="Close HQ View"
+              className="absolute top-3 right-3 z-10 h-9 w-9 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-black"
+            >
+              <X className="h-5 w-5" />
+            </button>
+            <ResilientImage
+              src={activeMedia.highResUrl || activeMedia.url}
+              alt={product.name}
+              fallbackLabel={product.name}
+              className="w-full max-h-[82vh] object-contain"
+            />
+          </div>
+        </div>
       )}
 
       {/* Customer Review Media Preview Lightbox */}

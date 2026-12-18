@@ -45,6 +45,11 @@ import {
   updateRefundStatusAdmin,
   updateSubscriptionStatus,
 } from '../lib/firestoreStore.ts';
+import {
+  ALL_RANK_NAMES,
+  computeCustomerRank,
+  getVoucherAudienceSummary,
+} from '../lib/userRanks.ts';
 import type {
   AbandonedCart,
   ActivityLog,
@@ -54,15 +59,19 @@ import type {
   Coupon,
   CustomerProfile,
   CustomerReviewMedia,
+  Order,
   PaymentMethod,
   Product,
   ProductBatch,
   ProductReview,
+  RankName,
   RefundRequest,
   StoreSettings,
   Subscription,
+  VoucherAudienceType,
 } from '../types.ts';
 import type { AdminSection } from './AdminDashboard.tsx';
+import { VoucherTicketCard } from './VoucherStrip.tsx';
 
 interface AdminOperationsPanelsProps {
   section: AdminSection;
@@ -75,6 +84,7 @@ interface AdminOperationsPanelsProps {
   reviewMedia?: CustomerReviewMedia[];
   settings: StoreSettings;
   customers: CustomerProfile[];
+  orders?: Order[];
   subscriptions: Subscription[];
   refunds: RefundRequest[];
   admins: AdminUser[];
@@ -106,12 +116,16 @@ export const AdminOperationsPanels: React.FC<AdminOperationsPanelsProps> = ({
   reviewMedia = [],
   settings,
   customers,
+  orders = [],
   subscriptions,
   refunds,
   admins,
   activityLogs,
   abandonedCarts = [],
 }) => {
+  // Customer CRM filter
+  const [customerSegmentFilter, setCustomerSegmentFilter] = useState<'all' | 'new_users' | RankName>('all');
+
   // Batch state
   const [batchCode, setBatchCode] = useState(`BATCH-KU-${Date.now().toString().slice(-4)}`);
   const [batchProdId, setBatchProdId] = useState(products[0]?.id || '');
@@ -122,13 +136,23 @@ export const AdminOperationsPanels: React.FC<AdminOperationsPanelsProps> = ({
   const [batchExpDate, setBatchExpDate] = useState('2027-11-18');
   const [batchNotes, setBatchNotes] = useState('');
 
-  // Coupon & AI Marketing state
+  // Coupon, Collectible Voucher & AI Marketing state
+  const [editingCouponId, setEditingCouponId] = useState<string | null>(null);
   const [cCode, setCCode] = useState('');
+  const [cTitle, setCTitle] = useState('');
   const [cCampaignType, setCCampaignType] = useState<NonNullable<Coupon['campaignType']>>('coupon');
   const [cType, setCType] = useState<'percentage' | 'fixed'>('percentage');
-  const [cValue, setCValue] = useState(10);
+  const [cValue, setCValue] = useState(20);
   const [cMin, setCMin] = useState(500);
+  const [cMaxDiscount, setCMaxDiscount] = useState(140);
+  const [cStartsAt, setCStartsAt] = useState('2026-12-18');
+  const [cExpiresAt, setCExpiresAt] = useState('2026-12-31');
+  const [cCollectible, setCCollectible] = useState(true);
+  const [cAudienceType, setCAudienceType] = useState<VoucherAudienceType>('hidden');
+  const [cTargetRanks, setCTargetRanks] = useState<RankName[]>([]);
   const [cDesc, setCDesc] = useState('');
+  const [cTerms, setCTerms] = useState('');
+  const [couponSaving, setCouponSaving] = useState(false);
   const [mktTopic, setMktTopic] = useState('Winter Khajur Gur & Sundarbans Honey Harvest Offer');
   const [mktChannel, setMktChannel] = useState<'WhatsApp' | 'SMS' | 'Email'>('WhatsApp');
   const [mktResult, setMktResult] = useState<{ subject?: string; smsCopy?: string; whatsappCopy?: string; emailBody?: string } | null>(null);
@@ -254,25 +278,90 @@ export const AdminOperationsPanels: React.FC<AdminOperationsPanelsProps> = ({
   }
 
   if (section === 'customers') {
+    const orderStatsByUid = new Map<string, { orderCount: number; totalSpend: number }>();
+    orders.forEach((o) => {
+      if (!o.userId || o.userId === 'guest') return;
+      if (o.status === 'Cancelled' || o.status === 'Refunded') return;
+      const prev = orderStatsByUid.get(o.userId) || { orderCount: 0, totalSpend: 0 };
+      orderStatsByUid.set(o.userId, {
+        orderCount: prev.orderCount + 1,
+        totalSpend: prev.totalSpend + (Number(o.total) || 0),
+      });
+    });
+
+    const enrichedCustomers = customers.map((c) => {
+      const stats = orderStatsByUid.get(c.uid) || { orderCount: 0, totalSpend: 0 };
+      const effectiveRank = computeCustomerRank(stats.totalSpend, c.rank);
+      return { customer: c, ...stats, effectiveRank };
+    });
+
+    const filteredCustomers = enrichedCustomers.filter(({ orderCount, effectiveRank }) => {
+      if (customerSegmentFilter === 'all') return true;
+      if (customerSegmentFilter === 'new_users') return orderCount === 0;
+      return effectiveRank.name === customerSegmentFilter;
+    });
+
     return (
       <div className="space-y-6">
-        <h1 className="text-2xl font-['Plus_Jakarta_Sans','Hind_Siliguri',sans-serif] font-semibold text-[#181E19] tracking-tight">
-          Customers CRM, Wallets, Abandoned Carts &amp; Refunds
-        </h1>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl font-['Plus_Jakarta_Sans','Hind_Siliguri',sans-serif] font-semibold text-[#181E19] tracking-tight">
+            Customers CRM, User Ranks, Wallets &amp; Refunds
+          </h1>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => setCustomerSegmentFilter('all')}
+              className={`px-3 py-1.5 rounded-lg border font-semibold transition ${
+                customerSegmentFilter === 'all'
+                  ? 'bg-[var(--ku-primary)] text-white border-[var(--ku-primary)]'
+                  : 'bg-white border-[#D8DBD3] text-stone-700 hover:bg-stone-50'
+              }`}
+            >
+              All ({enrichedCustomers.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setCustomerSegmentFilter('new_users')}
+              className={`px-3 py-1.5 rounded-lg border font-semibold transition ${
+                customerSegmentFilter === 'new_users'
+                  ? 'bg-[var(--ku-primary)] text-white border-[var(--ku-primary)]'
+                  : 'bg-white border-[#D8DBD3] text-stone-700 hover:bg-stone-50'
+              }`}
+            >
+              New Users · 0 Orders ({enrichedCustomers.filter((x) => x.orderCount === 0).length})
+            </button>
+            <select
+              value={ALL_RANK_NAMES.includes(customerSegmentFilter as RankName) ? customerSegmentFilter : ''}
+              onChange={(e) =>
+                setCustomerSegmentFilter((e.target.value as RankName) || 'all')
+              }
+              className="rounded-lg border border-[#D8DBD3] bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-700 focus:outline-none focus:border-[var(--ku-primary)]"
+              aria-label="Filter by customer rank"
+            >
+              <option value="">Filter by Rank...</option>
+              {ALL_RANK_NAMES.map((r) => (
+                <option key={r} value={r}>
+                  {r} ({enrichedCustomers.filter((x) => x.effectiveRank.name === r).length})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
 
         <div className="bg-white border border-[#E4E6DF] rounded-xl overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="bg-[#F7F8F5] text-[#6B756D] text-left border-b border-[#E4E6DF]">
               <tr>
                 <th className="px-4 py-3 font-medium">Customer</th>
-                <th className="px-4 py-3 font-medium">Phone &amp; Referral</th>
+                <th className="px-4 py-3 font-medium">Phone &amp; Orders</th>
                 <th className="px-4 py-3 font-medium">Group</th>
+                <th className="px-4 py-3 font-medium">Loyalty Rank</th>
                 <th className="px-4 py-3 font-medium">Wallet &amp; Loyalty</th>
                 <th className="px-4 py-3 font-medium">Access</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EBEDE7]">
-              {customers.map((c) => (
+              {filteredCustomers.map(({ customer: c, orderCount, totalSpend, effectiveRank }) => (
                 <tr key={c.uid}>
                   <td className="px-4 py-3">
                     <p className="font-semibold text-stone-900">{c.name}</p>
@@ -280,7 +369,17 @@ export const AdminOperationsPanels: React.FC<AdminOperationsPanelsProps> = ({
                   </td>
                   <td className="px-4 py-3 font-mono">
                     <p>{c.phone || '—'}</p>
-                    <p className="text-[10px] text-[var(--ku-primary)]">{c.referralCode || `KU-${c.uid.slice(0, 6).toUpperCase()}`}</p>
+                    <div className="flex items-center gap-1.5 mt-0.5">
+                      {orderCount === 0 ? (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700">
+                          New User (0 Orders)
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-stone-600">
+                          {orderCount} orders · ৳{totalSpend.toLocaleString()}
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td className="px-4 py-3">
                     <select
@@ -293,6 +392,22 @@ export const AdminOperationsPanels: React.FC<AdminOperationsPanelsProps> = ({
                       <option value="Regular">Regular</option>
                       <option value="VIP">VIP</option>
                       <option value="Wholesale">Wholesale</option>
+                    </select>
+                  </td>
+                  <td className="px-4 py-3">
+                    <select
+                      value={effectiveRank.name}
+                      onChange={(e) =>
+                        void updateCustomerAdmin(c.uid, { rank: e.target.value as RankName })
+                      }
+                      className={`rounded border px-2 py-1 text-xs font-bold focus:outline-none focus:border-[var(--ku-primary)] ${effectiveRank.badgeBg}`}
+                      aria-label={`Rank for ${c.name}`}
+                    >
+                      {ALL_RANK_NAMES.map((rankName) => (
+                        <option key={rankName} value={rankName} className="bg-white text-stone-900">
+                          {rankName}
+                        </option>
+                      ))}
                     </select>
                   </td>
                   <td className="px-4 py-3 font-mono">
@@ -322,10 +437,10 @@ export const AdminOperationsPanels: React.FC<AdminOperationsPanelsProps> = ({
                   </td>
                 </tr>
               ))}
-              {customers.length === 0 && (
+              {filteredCustomers.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-4 py-6 text-center text-stone-500">
-                    No customer accounts registered yet.
+                  <td colSpan={6} className="px-4 py-6 text-center text-stone-500">
+                    No customer accounts match the selected filter.
                   </td>
                 </tr>
               )}
@@ -603,75 +718,519 @@ export const AdminOperationsPanels: React.FC<AdminOperationsPanelsProps> = ({
           </div>
           {statusNotice && <p className="text-xs text-[var(--ku-primary)] font-medium">{statusNotice}</p>}
         </div>
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const id = makeSafeId('coup');
-            await saveCouponAdmin(
-              {
-                id,
-                code: cCode.trim().toUpperCase(),
-                campaignType: cCampaignType,
-                type: cType,
-                value: Number(cValue),
-                minOrder: Number(cMin),
-                maxDiscount: 500,
-                usageLimit: 500,
-                usedCount: 0,
-                active: true,
-                description: cDesc.trim(),
-              },
-              true
-            );
-            setCCode('');
-            setCDesc('');
-          }}
-          className="bg-white border border-[#E4E6DF] rounded-xl p-5 grid grid-cols-1 sm:grid-cols-6 gap-3"
-        >
-          <input required value={cCode} onChange={(e) => setCCode(e.target.value)} placeholder="Code (EID15)" className="rounded-lg border border-[#D8DBD3] focus:outline-none focus:border-[var(--ku-primary)] px-3 py-2 text-xs font-mono uppercase" />
-          <select value={cCampaignType} onChange={(e) => setCCampaignType(e.target.value as NonNullable<Coupon['campaignType']>)} className="rounded-lg border border-[#D8DBD3] focus:outline-none focus:border-[var(--ku-primary)] px-3 py-2 text-xs bg-white">
-            <option value="coupon">Promo Coupon</option>
-            <option value="flash_sale">Flash Sale</option>
-            <option value="bogo">Buy 1 Get 1</option>
-            <option value="bundle">Bundle Offer</option>
-            <option value="free_delivery">Free Delivery</option>
-          </select>
-          <select value={cType} onChange={(e) => setCType(e.target.value as 'percentage' | 'fixed')} className="rounded-lg border border-[#D8DBD3] focus:outline-none focus:border-[var(--ku-primary)] px-3 py-2 text-xs bg-white">
-            <option value="percentage">Percentage (%)</option>
-            <option value="fixed">Fixed (৳)</option>
-          </select>
-          <input type="number" value={cValue} onChange={(e) => setCValue(Number(e.target.value))} placeholder="Value" className="rounded-lg border border-[#D8DBD3] focus:outline-none focus:border-[var(--ku-primary)] px-3 py-2 text-xs font-mono" />
-          <input type="number" value={cMin} onChange={(e) => setCMin(Number(e.target.value))} placeholder="Min Order ৳" className="rounded-lg border border-[#D8DBD3] focus:outline-none focus:border-[var(--ku-primary)] px-3 py-2 text-xs font-mono" />
-          <button type="submit" className="rounded-lg text-white text-xs font-semibold px-4 py-2 hover:opacity-95" style={{ background: 'var(--ku-gradient-primary)' }}>
-            Create Offer
-          </button>
-          <input value={cDesc} onChange={(e) => setCDesc(e.target.value)} placeholder="Campaign description..." className="sm:col-span-6 rounded-lg border border-[#D8DBD3] focus:outline-none focus:border-[var(--ku-primary)] px-3 py-2 text-xs" />
-        </form>
+        {/* Collectible Vouchers & Coupons Builder with Live Ticket Preview */}
+        <div className="bg-white border border-[#E4E6DF] rounded-xl p-5 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                {editingCouponId ? `Edit Store Voucher (${cCode})` : 'Create Collectible Store Voucher / Delivery Discount'}
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                Configure Percentage Discounts, Delivery Fee Discounts, Min Spend, Max Discount, Dates &amp; T&amp;C.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5 text-[11px]">
+              {[
+                {
+                  label: '20% Surprise Voucher',
+                  code: 'SURPRISE20',
+                  title: 'December Surprise Voucher 20% off',
+                  campaignType: 'coupon' as const,
+                  type: 'percentage' as const,
+                  value: 20,
+                  minOrder: 500,
+                  maxDiscount: 140,
+                  startsAt: '2026-12-18',
+                  expiresAt: '2026-12-31',
+                  desc: '20% off on orders above ৳500 (Max discount ৳140)',
+                  terms: 'Valid on all organic harvest products with a minimum basket of ৳500. Max discount ৳140.',
+                },
+                {
+                  label: '৳50 Delivery Discount',
+                  code: 'SHIP50',
+                  title: 'December Shipping Deal',
+                  campaignType: 'free_delivery' as const,
+                  type: 'fixed' as const,
+                  value: 50,
+                  minOrder: 499,
+                  maxDiscount: 50,
+                  startsAt: '2026-12-04',
+                  expiresAt: '2026-12-31',
+                  desc: '৳50 off delivery fee on orders ৳499+',
+                  terms: 'Applies up to ৳50 off delivery across 64 districts when basket subtotal is ৳499+.',
+                },
+                {
+                  label: '৳110 Fast Shipping',
+                  code: 'FASTSHIP110',
+                  title: 'Fast Buy 3 Shipping Voucher',
+                  campaignType: 'free_delivery' as const,
+                  type: 'fixed' as const,
+                  value: 110,
+                  minOrder: 0,
+                  maxDiscount: 110,
+                  startsAt: '2026-12-01',
+                  expiresAt: '2026-12-31',
+                  desc: '৳110 off shipping with Min. Spend ৳0',
+                  terms: 'Instant ৳110 delivery discount voucher with Min. Spend ৳0.',
+                },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => {
+                    setEditingCouponId(null);
+                    setCCode(preset.code);
+                    setCTitle(preset.title);
+                    setCCampaignType(preset.campaignType);
+                    setCType(preset.type);
+                    setCValue(preset.value);
+                    setCMin(preset.minOrder);
+                    setCMaxDiscount(preset.maxDiscount);
+                    setCStartsAt(preset.startsAt);
+                    setCExpiresAt(preset.expiresAt);
+                    setCCollectible(true);
+                    setCDesc(preset.desc);
+                    setCTerms(preset.terms);
+                  }}
+                  className="px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-semibold"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!cCode.trim()) return;
+                if (cAudienceType === 'ranks' && cTargetRanks.length === 0) {
+                  setStatusNotice('অনুগ্রহ করে কমপক্ষে ১টি User Rank সিলেক্ট করুন অথবা Visibility পরিবর্তন করুন।');
+                  return;
+                }
+                setCouponSaving(true);
+                try {
+                  const id = editingCouponId || makeSafeId('coup');
+                  const existing = editingCouponId
+                    ? coupons.find((x) => x.id === editingCouponId)
+                    : undefined;
+                  await saveCouponAdmin(
+                    {
+                      id,
+                      code: cCode.trim().toUpperCase(),
+                      title: cTitle.trim() || cDesc.trim() || cCode.trim().toUpperCase(),
+                      campaignType: cCampaignType,
+                      type: cType,
+                      value: Math.max(0, Number(cValue) || 0),
+                      minOrder: Math.max(0, Number(cMin) || 0),
+                      maxDiscount: cMaxDiscount > 0 ? Number(cMaxDiscount) : undefined,
+                      usageLimit: existing?.usageLimit || 1000,
+                      usedCount: existing?.usedCount || 0,
+                      startsAt: cStartsAt || undefined,
+                      expiresAt: cExpiresAt || undefined,
+                      active: existing ? existing.active : true,
+                      collectible: cCollectible,
+                      audienceType: cAudienceType,
+                      targetRanks: cAudienceType === 'ranks' ? cTargetRanks : undefined,
+                      description: cDesc.trim() || cTitle.trim(),
+                      terms: cTerms.trim() || undefined,
+                    },
+                    !editingCouponId
+                  );
+                  setStatusNotice(
+                    `${editingCouponId ? 'Updated' : 'Saved'} voucher "${cCode.trim().toUpperCase()}" (${getVoucherAudienceSummary({ audienceType: cAudienceType, targetRanks: cTargetRanks })}).`
+                  );
+                  setEditingCouponId(null);
+                  setCCode('');
+                  setCTitle('');
+                  setCDesc('');
+                  setCTerms('');
+                  setCAudienceType('hidden');
+                  setCTargetRanks([]);
+                } finally {
+                  setCouponSaving(false);
+                }
+              }}
+              className="xl:col-span-8 grid grid-cols-1 sm:grid-cols-6 gap-3"
+            >
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Voucher Code *</label>
+                <input
+                  required
+                  value={cCode}
+                  onChange={(e) => setCCode(e.target.value)}
+                  placeholder="SURPRISE20"
+                  className="w-full rounded-lg border border-[#D8DBD3] focus:outline-none focus:border-[var(--ku-primary)] px-3 py-2 text-xs font-mono uppercase"
+                />
+              </div>
+              <div className="sm:col-span-4">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Display Title *</label>
+                <input
+                  required
+                  value={cTitle}
+                  onChange={(e) => setCTitle(e.target.value)}
+                  placeholder="December Surprise Voucher 20% off"
+                  className="w-full rounded-lg border border-[#D8DBD3] focus:outline-none focus:border-[var(--ku-primary)] px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Voucher Category</label>
+                <select
+                  value={cCampaignType}
+                  onChange={(e) => setCCampaignType(e.target.value as NonNullable<Coupon['campaignType']>)}
+                  className="w-full rounded-lg border border-[#D8DBD3] focus:outline-none focus:border-[var(--ku-primary)] px-3 py-2 text-xs bg-white"
+                >
+                  <option value="coupon">Order Voucher (Bag Icon)</option>
+                  <option value="free_delivery">Delivery Discount (Truck Icon)</option>
+                  <option value="flash_sale">Flash Sale</option>
+                  <option value="bogo">Buy 1 Get 1</option>
+                  <option value="bundle">Bundle Offer</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Discount Type</label>
+                <select
+                  value={cType}
+                  onChange={(e) => setCType(e.target.value as 'percentage' | 'fixed')}
+                  className="w-full rounded-lg border border-[#D8DBD3] focus:outline-none focus:border-[var(--ku-primary)] px-3 py-2 text-xs bg-white"
+                >
+                  <option value="percentage">Percentage (% off)</option>
+                  <option value="fixed">Fixed (৳ off)</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Discount Value</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={cValue}
+                  onChange={(e) => setCValue(Number(e.target.value))}
+                  placeholder="20"
+                  className="w-full rounded-lg border border-[#D8DBD3] focus:outline-none focus:border-[var(--ku-primary)] px-3 py-2 text-xs font-mono"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Min. Spend (৳)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={cMin}
+                  onChange={(e) => setCMin(Number(e.target.value))}
+                  placeholder="500"
+                  className="w-full rounded-lg border border-[#D8DBD3] focus:outline-none focus:border-[var(--ku-primary)] px-3 py-2 text-xs font-mono"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Max. Discount (৳)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={cMaxDiscount}
+                  onChange={(e) => setCMaxDiscount(Number(e.target.value))}
+                  placeholder="140 (0 = no cap)"
+                  className="w-full rounded-lg border border-[#D8DBD3] focus:outline-none focus:border-[var(--ku-primary)] px-3 py-2 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Start Date</label>
+                <input
+                  type="date"
+                  value={cStartsAt}
+                  onChange={(e) => setCStartsAt(e.target.value)}
+                  className="w-full rounded-lg border border-[#D8DBD3] focus:outline-none focus:border-[var(--ku-primary)] px-2.5 py-2 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">End Date</label>
+                <input
+                  type="date"
+                  value={cExpiresAt}
+                  onChange={(e) => setCExpiresAt(e.target.value)}
+                  className="w-full rounded-lg border border-[#D8DBD3] focus:outline-none focus:border-[var(--ku-primary)] px-2.5 py-2 text-xs font-mono"
+                />
+              </div>
+
+              <input
+                value={cDesc}
+                onChange={(e) => setCDesc(e.target.value)}
+                placeholder="Short campaign summary..."
+                className="sm:col-span-6 rounded-lg border border-[#D8DBD3] focus:outline-none focus:border-[var(--ku-primary)] px-3 py-2 text-xs"
+              />
+              <textarea
+                rows={2}
+                value={cTerms}
+                onChange={(e) => setCTerms(e.target.value)}
+                placeholder="T&C modal details (shown when customer clicks T&C)..."
+                className="sm:col-span-6 rounded-lg border border-[#D8DBD3] focus:outline-none focus:border-[var(--ku-primary)] px-3 py-2 text-xs"
+              />
+
+              <div className="sm:col-span-6 rounded-xl border border-[#D8DBD3] bg-[#F7F8F5] p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">
+                      Storefront Visibility &amp; User Rank Targeting (কাদের দেখাবে)
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      ডিফল্টভাবে ভাউচার হাইড থাকবে — শুধু সিলেক্ট করা ইউজার রাঙ্ক বা নতুন ইউজারদের সামনে শো করবে।
+                    </p>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-bold text-slate-700">
+                    {getVoucherAudienceSummary({ audienceType: cAudienceType, targetRanks: cTargetRanks })}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                  {[
+                    { id: 'hidden' as const, label: 'Hidden (হাইড - সবার আড়ালে)' },
+                    { id: 'new_users' as const, label: 'New Users (নতুন ইউজার · ০ অর্ডার)' },
+                    { id: 'ranks' as const, label: 'Selected Ranks (নির্দিষ্ট রাঙ্ক)' },
+                    { id: 'all' as const, label: 'All Shoppers (সব ইউজার)' },
+                  ].map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => setCAudienceType(mode.id)}
+                      className={`px-2.5 py-2 rounded-lg border text-left font-semibold transition ${
+                        cAudienceType === mode.id
+                          ? 'bg-[var(--ku-primary)] text-white border-[var(--ku-primary)]'
+                          : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  ))}
+                </div>
+
+                {cAudienceType === 'ranks' && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-slate-700">
+                        Select Loyalty Ranks ({cTargetRanks.length} selected):
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setCTargetRanks([...ALL_RANK_NAMES])}
+                          className="text-[var(--ku-primary)] font-semibold hover:underline"
+                        >
+                          Select All
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCTargetRanks([])}
+                          className="text-slate-500 hover:underline"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {ALL_RANK_NAMES.map((rankName) => {
+                        const checked = cTargetRanks.includes(rankName);
+                        return (
+                          <button
+                            key={rankName}
+                            type="button"
+                            onClick={() =>
+                              setCTargetRanks((prev) =>
+                                prev.includes(rankName)
+                                  ? prev.filter((r) => r !== rankName)
+                                  : [...prev, rankName]
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-md border text-[11px] font-bold transition ${
+                              checked
+                                ? 'bg-[var(--ku-primary)] text-white border-[var(--ku-primary)]'
+                                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            {checked ? '✓ ' : ''}
+                            {rankName}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="sm:col-span-6 flex flex-wrap items-center justify-between gap-3 pt-1">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={cCollectible}
+                    onChange={(e) => setCCollectible(e.target.checked)}
+                  />
+                  Show as Collectible Ticket Card (when eligible user views storefront)
+                </label>
+
+                <div className="flex items-center gap-2">
+                  {editingCouponId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingCouponId(null);
+                        setCCode('');
+                        setCTitle('');
+                        setCDesc('');
+                        setCTerms('');
+                        setCAudienceType('hidden');
+                        setCTargetRanks([]);
+                      }}
+                      className="px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700"
+                    >
+                      Cancel Edit
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={couponSaving}
+                    className="rounded-lg text-white text-xs font-semibold px-4 py-2 hover:opacity-95 disabled:opacity-50"
+                    style={{ background: 'var(--ku-gradient-primary)' }}
+                  >
+                    {couponSaving
+                      ? 'Saving...'
+                      : editingCouponId
+                        ? 'Save Voucher Changes'
+                        : 'Create Voucher'}
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            {/* Live Ticket Card Preview */}
+            <div className="xl:col-span-4 flex flex-col items-start gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Live Storefront Ticket Preview
+              </span>
+              <VoucherTicketCard
+                coupon={{
+                  id: 'preview',
+                  code: cCode.trim().toUpperCase() || 'SURPRISE20',
+                  title: cTitle.trim() || 'December Surprise Voucher 20% off',
+                  campaignType: cCampaignType,
+                  type: cType,
+                  value: Math.max(0, Number(cValue) || 0),
+                  minOrder: Math.max(0, Number(cMin) || 0),
+                  maxDiscount: cMaxDiscount > 0 ? Number(cMaxDiscount) : undefined,
+                  startsAt: cStartsAt || undefined,
+                  expiresAt: cExpiresAt || undefined,
+                  active: true,
+                  collectible: cCollectible,
+                  audienceType: cAudienceType,
+                  targetRanks: cAudienceType === 'ranks' ? cTargetRanks : undefined,
+                  description: cDesc,
+                  terms: cTerms,
+                }}
+                collected={false}
+                notchBgClass="bg-slate-50"
+                compact
+                onCollect={() => undefined}
+                onShowTerms={() => undefined}
+              />
+            </div>
+          </div>
+        </div>
 
         <div className="bg-white border border-[#E4E6DF] rounded-xl divide-y divide-[#EBEDE7]">
-          {coupons.map((c) => (
-            <div key={c.id} className="px-5 py-3.5 flex items-center justify-between text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono font-bold text-stone-900">{c.code}</span>
-                <span className="px-2 py-0.5 rounded bg-[var(--ku-primary-soft)] border border-[var(--ku-primary-soft-border)] text-[10px] font-semibold uppercase text-[var(--ku-primary)]">
-                  {(c.campaignType || 'coupon').replace('_', ' ')}
-                </span>
-                <span>{c.type === 'percentage' ? `${c.value}% off` : `৳${c.value} off`} (min ৳{c.minOrder})</span>
+          {coupons.map((c) => {
+            const audienceMode = c.audienceType || 'hidden';
+            return (
+              <div key={c.id} className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold text-stone-900">{c.code}</span>
+                    <span className="px-2 py-0.5 rounded bg-[var(--ku-primary-soft)] border border-[var(--ku-primary-soft-border)] text-[10px] font-semibold uppercase text-[var(--ku-primary)]">
+                      {c.campaignType === 'free_delivery'
+                        ? 'Delivery Discount'
+                        : (c.campaignType || 'coupon').replace('_', ' ')}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded border text-[10px] font-bold ${
+                        audienceMode === 'hidden'
+                          ? 'bg-slate-100 border-slate-300 text-slate-600'
+                          : audienceMode === 'new_users'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                            : audienceMode === 'ranks'
+                              ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
+                              : 'bg-amber-50 border-amber-200 text-amber-800'
+                      }`}
+                    >
+                      {getVoucherAudienceSummary(c)}
+                    </span>
+                    <span className="font-semibold text-slate-800">{c.title || c.description}</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 font-mono">
+                    {c.type === 'percentage' ? `${c.value}% off` : `৳${c.value} off`} · Min ৳{c.minOrder}
+                    {c.maxDiscount ? ` · Max ৳${c.maxDiscount}` : ''}
+                    {c.startsAt || c.expiresAt ? ` · ${c.startsAt || '...'} → ${c.expiresAt || '...'}` : ''}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingCouponId(c.id);
+                      setCCode(c.code);
+                      setCTitle(c.title || c.description || '');
+                      setCCampaignType(c.campaignType || 'coupon');
+                      setCType(c.type);
+                      setCValue(c.value);
+                      setCMin(c.minOrder);
+                      setCMaxDiscount(c.maxDiscount || 0);
+                      setCStartsAt(c.startsAt || '');
+                      setCExpiresAt(c.expiresAt || '');
+                      setCCollectible(c.collectible !== false);
+                      setCAudienceType(c.audienceType || 'hidden');
+                      setCTargetRanks(
+                        (c.targetRanks || []).filter((r): r is RankName =>
+                          ALL_RANK_NAMES.includes(r as RankName)
+                        )
+                      );
+                      setCDesc(c.description || '');
+                      setCTerms(c.terms || '');
+                    }}
+                    className="inline-flex items-center gap-1 font-semibold text-slate-700 hover:underline"
+                  >
+                    <Pencil className="h-3 w-3" /> Edit
+                  </button>
+                  {audienceMode !== 'hidden' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void saveCouponAdmin({ ...c, audienceType: 'hidden' }, false)
+                      }
+                      className="font-semibold text-slate-600 hover:underline"
+                    >
+                      Hide Now
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void saveCouponAdmin({ ...c, collectible: c.collectible === false }, false)
+                    }
+                    className="font-semibold text-slate-600 hover:underline"
+                  >
+                    {c.collectible !== false ? 'Ticket On' : 'Ticket Off'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void saveCouponAdmin({ ...c, active: !c.active }, false)}
+                    className="font-semibold text-[var(--ku-primary)]"
+                  >
+                    {c.active ? 'Active' : 'Disabled'}
+                  </button>
+                  <button type="button" onClick={() => void deleteDocAdmin('coupons', c.id, c.code)} className="text-rose-600">
+                    Delete
+                  </button>
+                </div>
               </div>
-              <div className="flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => void saveCouponAdmin({ ...c, active: !c.active }, false)}
-                  className="font-semibold text-[var(--ku-primary)]"
-                >
-                  {c.active ? 'Active' : 'Disabled'}
-                </button>
-                <button type="button" onClick={() => void deleteDocAdmin('coupons', c.id, c.code)} className="text-rose-600">
-                  Delete
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* AI SMS, WhatsApp & Email Campaign Generator */}

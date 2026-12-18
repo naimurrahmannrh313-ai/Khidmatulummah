@@ -2,31 +2,31 @@
 @custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 
 :root {
-  --site-color: #663cbc;
-  --ku-primary: #663cbc;
-  --ku-primary-rgb: 102, 60, 188;
-  --site-color-rgb: 102, 60, 188;
-  --ku-primary-50: #f4f1fb;
-  --ku-primary-100: #e8e2f6;
-  --ku-primary-200: #d1c5ee;
-  --ku-primary-300: #b29de2;
-  --ku-primary-400: #8f72d4;
-  --ku-primary-500: #663cbc;
-  --ku-primary-600: #5935a6;
-  --ku-primary-700: #4b2c8b;
-  --ku-primary-800: #3c2470;
-  --ku-primary-900: #2a194e;
-  --ku-primary-950: #1a1033;
-  --ku-primary-light: #b29de2;
-  --ku-primary-dark: #4b2c8b;
-  --ku-primary-soft: #f4f1fb;
-  --ku-primary-soft-border: #d1c5ee;
+  --site-color: #16a34a;
+  --ku-primary: #16a34a;
+  --ku-primary-rgb: 22, 163, 74;
+  --site-color-rgb: 22, 163, 74;
+  --ku-primary-50: #eff9f2;
+  --ku-primary-100: #dcf1e4;
+  --ku-primary-200: #b9e3c9;
+  --ku-primary-300: #8bd1a5;
+  --ku-primary-400: #57bd7d;
+  --ku-primary-500: #16a34a;
+  --ku-primary-600: #148f44;
+  --ku-primary-700: #127a3d;
+  --ku-primary-800: #0f6032;
+  --ku-primary-900: #0a4224;
+  --ku-primary-950: #06291a;
+  --ku-primary-light: #8bd1a5;
+  --ku-primary-dark: #127a3d;
+  --ku-primary-soft: #eff9f2;
+  --ku-primary-soft-border: #b9e3c9;
   --ku-gradient-primary: linear-gradient(125deg, var(--ku-primary) 0%, var(--ku-primary-dark) 100%);
   --ku-gradient-deep: linear-gradient(135deg, var(--ku-primary-600) 0%, var(--ku-primary-800) 100%);
-  --ku-gradient-hero: linear-gradient(96deg, rgba(26, 16, 51, 0.90) 0%, rgba(102, 60, 188, 0.56) 52%, rgba(102, 60, 188, 0.08) 100%);
-  --ku-secondary: #081149;
-  --ku-accent: #F56B01;
-  --ku-bg: #F5F7FC;
+  --ku-gradient-hero: linear-gradient(96deg, rgba(6, 41, 26, 0.90) 0%, rgba(22, 163, 74, 0.56) 52%, rgba(22, 163, 74, 0.08) 100%);
+  --ku-secondary: #15803d;
+  --ku-accent: #f59e0b;
+  --ku-bg: #f4fbf6;
   --ku-card: #FFFFFF;
   --ku-surface-alt: #F1F5F9;
   --ku-text: #081149;
@@ -284,7 +284,7 @@
 
 /* Exact OfferTopUp (/login) Scoped Layout & Dynamic Brand Color */
 .ku-offertopup-login {
-  --site-color: var(--ku-primary, #663cbc);
+  --site-color: var(--ku-primary, #16a34a);
   background: linear-gradient(
     180deg,
     color-mix(in srgb, var(--site-color) 5%, #fff),
@@ -1254,7 +1254,7 @@
 
 .ku-notice-badge {
   align-items: center;
-  background: var(--ku-primary, #663cbc);
+  background: var(--ku-primary, #16a34a);
   border-radius: 7px;
   color: #ffffff;
   display: inline-flex;
@@ -1357,25 +1357,25 @@
   background-color: #ffffff;
   background-image: radial-gradient(
     125% 155% at 104% 50%,
-    color-mix(in srgb, var(--ku-primary, #663cbc) 13%, transparent) 0%,
-    color-mix(in srgb, var(--ku-primary, #663cbc) 5%, transparent) 43%,
+    color-mix(in srgb, var(--ku-primary, #16a34a) 13%, transparent) 0%,
+    color-mix(in srgb, var(--ku-primary, #16a34a) 5%, transparent) 43%,
     rgba(255, 255, 255, 0) 44%
   );
-  border: 1.5px solid color-mix(in srgb, var(--ku-primary, #663cbc) 22%, #d7e1e7);
+  border: 1.5px solid color-mix(in srgb, var(--ku-primary, #16a34a) 22%, #d7e1e7);
   border-radius: 20px;
   box-shadow:
     0 5px 16px rgba(8, 17, 73, 0.055),
-    0 3px 0 -1px color-mix(in srgb, var(--ku-primary, #663cbc) 34%, transparent);
+    0 3px 0 -1px color-mix(in srgb, var(--ku-primary, #16a34a) 34%, transparent);
   transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1),
     box-shadow 0.22s cubic-bezier(0.16, 1, 0.3, 1),
     border-color 0.22s ease;
 }
 
 .ku-offer-cat-card:hover {
-  border-color: color-mix(in srgb, var(--ku-primary, #663cbc) 48%, #d7e1e7);
+  border-color: color-mix(in srgb, var(--ku-primary, #16a34a) 48%, #d7e1e7);
   box-shadow:
-    0 12px 28px color-mix(in srgb, var(--ku-primary, #663cbc) 16%, rgba(8, 17, 73, 0.08)),
-    0 3px 0 -1px var(--ku-primary, #663cbc);
+    0 12px 28px color-mix(in srgb, var(--ku-primary, #16a34a) 16%, rgba(8, 17, 73, 0.08)),
+    0 3px 0 -1px var(--ku-primary, #16a34a);
   transform: translateY(-2px);
 }
 
@@ -1397,9 +1397,9 @@
   background: linear-gradient(
     145deg,
     #ffffff 0%,
-    color-mix(in srgb, var(--ku-primary, #663cbc) 6%, #f7fbf9) 100%
+    color-mix(in srgb, var(--ku-primary, #16a34a) 6%, #f7fbf9) 100%
   );
-  border: 1.5px solid color-mix(in srgb, var(--ku-primary, #663cbc) 20%, #dfe6ee);
+  border: 1.5px solid color-mix(in srgb, var(--ku-primary, #16a34a) 20%, #dfe6ee);
   border-radius: 17px;
   box-shadow: 0 3px 10px rgba(8, 17, 73, 0.05);
   flex-shrink: 0;
@@ -1413,10 +1413,10 @@
 
 .ku-offer-cat-pill {
   align-items: center;
-  background: color-mix(in srgb, var(--ku-primary, #663cbc) 8%, #ffffff);
-  border: 1px solid color-mix(in srgb, var(--ku-primary, #663cbc) 18%, #e6ebf2);
+  background: color-mix(in srgb, var(--ku-primary, #16a34a) 8%, #ffffff);
+  border: 1px solid color-mix(in srgb, var(--ku-primary, #16a34a) 18%, #e6ebf2);
   border-radius: 9999px;
-  color: var(--ku-primary, #663cbc);
+  color: var(--ku-primary, #16a34a);
   display: inline-flex;
   gap: 5px;
   padding: 4px 11px;
@@ -1440,11 +1440,11 @@
 .ku-section-heading::before {
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--ku-primary, #663cbc) 68%, #ffffff),
-    var(--ku-primary, #663cbc)
+    color-mix(in srgb, var(--ku-primary, #16a34a) 68%, #ffffff),
+    var(--ku-primary, #16a34a)
   );
   border-radius: 999px;
-  box-shadow: 0 4px 10px color-mix(in srgb, var(--ku-primary, #663cbc) 22%, transparent);
+  box-shadow: 0 4px 10px color-mix(in srgb, var(--ku-primary, #16a34a) 22%, transparent);
   content: "";
   flex: 0 0 4px;
   height: 22px;
@@ -1453,7 +1453,7 @@
 .ku-section-divider {
   background: linear-gradient(
     90deg,
-    color-mix(in srgb, var(--ku-primary, #663cbc) 22%, #dfe8e4),
+    color-mix(in srgb, var(--ku-primary, #16a34a) 22%, #dfe8e4),
     transparent
   );
   flex: 1;
@@ -1471,19 +1471,19 @@
 
 /* OfferTopUp Product Card Signature (Border + Bottom Ledge Accent) */
 .ku-regular-card {
-  border-color: color-mix(in srgb, var(--ku-primary, #663cbc) 22%, #d7e1e7);
+  border-color: color-mix(in srgb, var(--ku-primary, #16a34a) 22%, #d7e1e7);
   border-radius: 11px;
   box-shadow:
     0 4px 11px rgba(15, 23, 42, 0.055),
-    0 3px 0 -1px color-mix(in srgb, var(--ku-primary, #663cbc) 45%, transparent);
+    0 3px 0 -1px color-mix(in srgb, var(--ku-primary, #16a34a) 45%, transparent);
   transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
 }
 
 .ku-regular-card:hover {
-  border-color: color-mix(in srgb, var(--ku-primary, #663cbc) 48%, #d7e1e7);
+  border-color: color-mix(in srgb, var(--ku-primary, #16a34a) 48%, #d7e1e7);
   box-shadow:
-    0 16px 32px color-mix(in srgb, var(--ku-primary, #663cbc) 15%, rgba(15, 23, 42, 0.08)),
-    0 3px 0 -1px var(--ku-primary, #663cbc);
+    0 16px 32px color-mix(in srgb, var(--ku-primary, #16a34a) 15%, rgba(15, 23, 42, 0.08)),
+    0 3px 0 -1px var(--ku-primary, #16a34a);
   transform: translateY(-3px);
 }
 
@@ -1498,7 +1498,7 @@
   border-color: rgb(var(--ku-primary-rgb) / 0.55);
   box-shadow:
     0 14px 28px rgba(0, 0, 0, 0.45),
-    0 3px 0 -1px var(--ku-primary, #663cbc);
+    0 3px 0 -1px var(--ku-primary, #16a34a);
 }
 
 /* OfferTopUp Unified Semantic Status Pills (.is-complete / .is-pending / .is-progress / .is-cancel) */
@@ -1691,13 +1691,13 @@
 
 .ku-support-fab-ring {
   animation: ku-fab-ripple 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
-  border: 2px solid color-mix(in srgb, var(--ku-primary, #663cbc) 65%, transparent);
+  border: 2px solid color-mix(in srgb, var(--ku-primary, #16a34a) 65%, transparent);
   pointer-events: none;
 }
 
 .ku-support-fab-ring-2 {
   animation: ku-fab-ripple 2.4s cubic-bezier(0.16, 1, 0.3, 1) 1.15s infinite;
-  border: 2px solid color-mix(in srgb, var(--ku-primary, #663cbc) 45%, transparent);
+  border: 2px solid color-mix(in srgb, var(--ku-primary, #16a34a) 45%, transparent);
   pointer-events: none;
 }
 
@@ -1734,7 +1734,7 @@
 }
 
 .ku-footer-legal-links button:hover {
-  color: var(--ku-primary, #663cbc);
+  color: var(--ku-primary, #16a34a);
   opacity: 1;
 }
 

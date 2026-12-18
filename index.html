@@ -15,13 +15,43 @@
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#663cbc" />
+    <meta name="theme-color" content="#16a34a" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Khidmatul" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <link id="ku-dynamic-favicon" rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('ku_cached_theme_v1');
+          var darkPref = localStorage.getItem('ku_dark_mode');
+          var root = document.documentElement;
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            if (parsed && parsed.vars) {
+              var keys = Object.keys(parsed.vars);
+              for (var i = 0; i < keys.length; i++) {
+                root.style.setProperty(keys[i], parsed.vars[keys[i]]);
+              }
+            }
+            if (parsed && parsed.primaryColor) {
+              var meta = document.querySelector('meta[name="theme-color"]');
+              if (meta) meta.setAttribute('content', parsed.primaryColor);
+            }
+            var isDark = darkPref !== null ? darkPref === 'true' : Boolean(parsed && parsed.darkMode);
+            if (isDark) {
+              root.classList.add('dark');
+              root.setAttribute('data-theme', 'dark');
+            }
+          } else if (darkPref === 'true') {
+            root.classList.add('dark');
+            root.setAttribute('data-theme', 'dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

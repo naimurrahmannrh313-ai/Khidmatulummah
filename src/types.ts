@@ -7,6 +7,7 @@ export interface ProductVariant {
   regularPrice: number;
   salePrice: number;
   stock: number;
+  image?: string;
 }
 
 export interface ProductSpecification {
@@ -73,6 +74,7 @@ export interface Category {
   slug: string;
   description?: string;
   image?: string;
+  textColor?: string;
   displayOrder: number;
   active: boolean;
   seoTitle?: string;
@@ -280,9 +282,22 @@ export interface MediaLibraryItem {
   created_at?: unknown;
 }
 
+export type RankName =
+  | 'Bronze'
+  | 'Silver'
+  | 'Gold'
+  | 'Platinum'
+  | 'Diamond'
+  | 'Heroic'
+  | 'Master'
+  | 'Grand Master';
+
+export type VoucherAudienceType = 'hidden' | 'new_users' | 'ranks' | 'all';
+
 export interface Coupon {
   id: string;
   code: string;
+  title?: string;
   campaignType?: 'coupon' | 'flash_sale' | 'bogo' | 'bundle' | 'free_delivery';
   type: 'percentage' | 'fixed';
   value: number;
@@ -290,9 +305,14 @@ export interface Coupon {
   maxDiscount?: number;
   usageLimit?: number;
   usedCount?: number;
+  startsAt?: string;
   expiresAt?: string;
   active: boolean;
+  collectible?: boolean;
+  audienceType?: VoucherAudienceType;
+  targetRanks?: string[];
   description?: string;
+  terms?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -433,6 +453,7 @@ export interface CustomerProfile {
   walletBalance?: number;
   referralCode?: string;
   group: 'Regular' | 'VIP' | 'Wholesale';
+  rank?: RankName;
   blocked: boolean;
   notes?: string;
   createdAt?: unknown;

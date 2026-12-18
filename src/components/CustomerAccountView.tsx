@@ -65,6 +65,11 @@ import {
   getStatusPillClasses,
   resolveOrderStatusTone,
 } from '../lib/statusTokens.ts';
+import {
+  computeCustomerRank,
+  isCouponVisibleToUser,
+  OFFER_RANK_TIERS,
+} from '../lib/userRanks.ts';
 import type {
   Coupon,
   CustomerAddress,
@@ -108,81 +113,6 @@ interface CustomerAccountViewProps {
   onRefreshProfile: () => void;
 }
 
-const OFFER_RANK_TIERS = [
-  {
-    level: 1,
-    name: 'Bronze',
-    min: 0,
-    max: 100,
-    rangeLabel: '0 - 100 Tk',
-    gradient: 'linear-gradient(145deg, #6E4427 0%, #8C562C 52%, #B57B45 100%)',
-    badgeBg: 'bg-[#FEF3C7] text-[#92400E] border-[#F59E0B]/40',
-  },
-  {
-    level: 2,
-    name: 'Silver',
-    min: 101,
-    max: 1000,
-    rangeLabel: '101 - 1,000 Tk',
-    gradient: 'linear-gradient(145deg, #334155 0%, #475569 52%, #94A3B8 100%)',
-    badgeBg: 'bg-slate-100 text-slate-700 border-slate-300',
-  },
-  {
-    level: 3,
-    name: 'Gold',
-    min: 1001,
-    max: 5000,
-    rangeLabel: '1,001 - 5,000 Tk',
-    gradient: 'linear-gradient(145deg, #854D0E 0%, #B45309 52%, #EAB308 100%)',
-    badgeBg: 'bg-amber-100 text-amber-800 border-amber-300',
-  },
-  {
-    level: 4,
-    name: 'Platinum',
-    min: 5001,
-    max: 10000,
-    rangeLabel: '5,001 - 10,000 Tk',
-    gradient: 'linear-gradient(145deg, #0F172A 0%, #1D4ED8 52%, #38BDF8 100%)',
-    badgeBg: 'bg-sky-100 text-sky-800 border-sky-300',
-  },
-  {
-    level: 5,
-    name: 'Diamond',
-    min: 10001,
-    max: 25000,
-    rangeLabel: '10,001 - 25,000 Tk',
-    gradient: 'linear-gradient(145deg, #3B0764 0%, #6D28D9 52%, #A855F7 100%)',
-    badgeBg: 'bg-purple-100 text-purple-800 border-purple-300',
-  },
-  {
-    level: 6,
-    name: 'Heroic',
-    min: 25001,
-    max: 50000,
-    rangeLabel: '25,001 - 50,000 Tk',
-    gradient: 'linear-gradient(145deg, #7F1D1D 0%, #DC2626 55%, #F97316 100%)',
-    badgeBg: 'bg-rose-100 text-rose-800 border-rose-300',
-  },
-  {
-    level: 7,
-    name: 'Master',
-    min: 50001,
-    max: 100000,
-    rangeLabel: '50,001 - 100,000 Tk',
-    gradient: 'linear-gradient(145deg, #7C2D12 0%, #EA580C 52%, #FACC15 100%)',
-    badgeBg: 'bg-orange-100 text-orange-800 border-orange-300',
-  },
-  {
-    level: 8,
-    name: 'Grand Master',
-    min: 100001,
-    max: Infinity,
-    rangeLabel: '100,000+ Tk',
-    gradient: 'linear-gradient(145deg, #422006 0%, #A16207 48%, #FDE047 100%)',
-    badgeBg: 'bg-yellow-100 text-yellow-900 border-yellow-400',
-  },
-];
-
 function computeSupportPin(uid: string): string {
   let hash = 2166136;
   for (let i = 0; i < uid.length; i += 1) {
@@ -216,13 +146,13 @@ const ProfileAvatarIllustration: React.FC<{
         {/* Hair / Hijab / Friendly Rounded Silhouette */}
         <path
           d="M21 38C21 25.5 29.5 17 40 17C50.5 17 59 25.5 59 38V50C59 53 56.5 55 53.5 55H26.5C23.5 55 21 53 21 50V38Z"
-          style={{ fill: 'var(--ku-primary, #663cbc)' }}
+          style={{ fill: 'var(--ku-primary, #16a34a)' }}
           opacity="0.92"
         />
         {/* Shoulders / Outfit */}
         <path
           d="M14 75C16.8 61.5 27.2 54 40 54C52.8 54 63.2 61.5 66 75H14Z"
-          style={{ fill: 'var(--ku-primary-dark, #4b2c8b)' }}
+          style={{ fill: 'var(--ku-primary-dark, #127a3d)' }}
         />
         {/* Scarf / Collar Highlight */}
         <path
@@ -390,8 +320,19 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
     void loadAccountData();
   }, [user]);
 
+  const validUserOrders = orders.filter(
+    (o) => !['Cancelled', 'Returned', 'Refunded', 'Payment Failed'].includes(o.status)
+  );
+  const userTotalSpend = validUserOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+  const resolvedUserRank = computeCustomerRank(userTotalSpend, profile?.rank);
+  const userViewerCtx = {
+    isSignedIn: Boolean(user),
+    orderCount: validUserOrders.length,
+    userRank: resolvedUserRank.name,
+  };
+  const visibleUserCoupons = coupons.filter((c) => isCouponVisibleToUser(c, userViewerCtx));
   const wishlistedProducts = products.filter((p) => wishlist.includes(p.id));
-  const activeCouponsCount = coupons.filter((c) => c.active).length;
+  const activeCouponsCount = visibleUserCoupons.length;
 
   const handleMenuAction = (action: () => void) => {
     action();
@@ -669,7 +610,7 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
 
   // PRE-LOGIN (/profile Guest View — OfferTopUp-style hero, rank/wallet preview, guest quick actions + unlock prompt)
   if (!user) {
-    const activeCouponsList = coupons.filter((c) => c.active);
+    const activeCouponsList = coupons.filter((c) => isCouponVisibleToUser(c, null));
     const rankTiers = OFFER_RANK_TIERS.slice(0, 4);
     return (
       <div className="max-w-[1280px] w-full mx-auto px-3.5 sm:px-6 py-6 sm:py-9 space-y-6">
@@ -1084,8 +1025,7 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
               return ms >= weekAgoMs ? sum + (Number(o.total) || 0) : sum;
             }, 0);
 
-            const currentRank =
-              [...OFFER_RANK_TIERS].reverse().find((r) => totalSpend >= r.min) || OFFER_RANK_TIERS[0];
+            const currentRank = computeCustomerRank(totalSpend, profile?.rank);
             const nextRank = OFFER_RANK_TIERS.find((r) => r.level === currentRank.level + 1) || null;
             const progressPct = nextRank
               ? Math.max(
@@ -2058,22 +1998,28 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
               </div>
               <div className="ku-surface-card border border-[var(--ku-border)] rounded-2xl p-6 space-y-3">
                 <h2 className="text-lg font-display font-semibold text-[var(--ku-text)]">Available Coupon Wallet</h2>
-                <div className="space-y-2.5">
-                  {coupons.filter((c) => c.active).map((c) => (
-                    <div key={c.id} className="p-3 rounded-lg ku-surface-alt border border-[var(--ku-border)] flex items-center justify-between">
-                      <div>
-                        <p className="text-sm font-mono font-bold text-[var(--ku-text)] flex items-center gap-1.5">
-                          <Tag className="h-3.5 w-3.5 text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)]" />
-                          {c.code}
-                        </p>
-                        <p className="text-xs text-[var(--ku-muted)] mt-0.5">{c.description}</p>
+                {visibleUserCoupons.length === 0 ? (
+                  <p className="text-xs text-[var(--ku-muted)]">
+                    No active vouchers assigned to your current rank ({resolvedUserRank.name}) right now.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {visibleUserCoupons.map((c) => (
+                      <div key={c.id} className="p-3 rounded-lg ku-surface-alt border border-[var(--ku-border)] flex items-center justify-between">
+                        <div>
+                          <p className="text-sm font-mono font-bold text-[var(--ku-text)] flex items-center gap-1.5">
+                            <Tag className="h-3.5 w-3.5 text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)]" />
+                            {c.code}
+                          </p>
+                          <p className="text-xs text-[var(--ku-muted)] mt-0.5">{c.title || c.description}</p>
+                        </div>
+                        <span className="text-xs font-semibold text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)]">
+                          {c.type === 'percentage' ? `${c.value}% OFF` : `৳${c.value} OFF`}
+                        </span>
                       </div>
-                      <span className="text-xs font-semibold text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)]">
-                        {c.type === 'percentage' ? `${c.value}% OFF` : `৳${c.value} OFF`}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}

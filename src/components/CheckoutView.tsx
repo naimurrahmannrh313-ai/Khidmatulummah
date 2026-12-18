@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   Tag,
+  Ticket,
   Trash2,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -25,6 +26,12 @@ import {
   placeCustomerOrder,
   saveAbandonedCartDraft,
 } from '../lib/firestoreStore.ts';
+import { isCouponVisibleToUser, type VoucherViewerContext } from '../lib/userRanks.ts';
+import {
+  computeCouponDiscountAmount,
+  readCollectedVoucherCodes,
+  subscribeCollectedVouchers,
+} from '../lib/voucherStorage.ts';
 import {
   buildFullOrderWhatsAppText,
   buildWhatsAppSendUrl,
@@ -48,6 +55,7 @@ interface CheckoutViewProps {
   settings: StoreSettings;
   user: User | null;
   profile: CustomerProfile | null;
+  viewer?: VoucherViewerContext | null;
   onUpdateQty?: (productId: string, variantId: string, delta: number) => void;
   onRemoveItem?: (productId: string, variantId: string) => void;
   onApplyCoupon?: (coupon: Coupon | null) => void;
@@ -73,6 +81,7 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
   settings,
   user,
   profile,
+  viewer = null,
   onUpdateQty,
   onRemoveItem,
   onApplyCoupon,
@@ -96,6 +105,9 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
   const [promoCodeInput, setPromoCodeInput] = useState(appliedCoupon?.code || '');
   const [promoFeedback, setPromoFeedback] = useState('');
+  const [collectedVoucherCodes, setCollectedVoucherCodes] = useState<string[]>(() =>
+    readCollectedVoucherCodes()
+  );
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
@@ -105,13 +117,17 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
     formattedMessage?: string;
   } | null>(null);
 
+  useEffect(() => {
+    return subscribeCollectedVouchers(setCollectedVoucherCodes);
+  }, []);
+
+  useEffect(() => {
+    if (appliedCoupon?.code) {
+      setPromoCodeInput(appliedCoupon.code);
+    }
+  }, [appliedCoupon?.code]);
+
   const subtotal = items.reduce((s, i) => s + i.variant.salePrice * i.quantity, 0);
-  const discount = useMemo(() => {
-    if (!appliedCoupon || subtotal < appliedCoupon.minOrder) return 0;
-    return appliedCoupon.type === 'percentage'
-      ? Math.min(Math.round((subtotal * appliedCoupon.value) / 100), appliedCoupon.maxDiscount || Infinity)
-      : appliedCoupon.value;
-  }, [appliedCoupon, subtotal]);
 
   const resolvedZone = useMemo(() => {
     const zoneId = resolveDeliveryZoneId(district);
@@ -127,8 +143,38 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
     );
   }, [district, settings.deliveryZones]);
 
-  const deliveryCharge = subtotal >= settings.freeDeliveryThreshold ? 0 : resolvedZone.charge;
-  const grandTotal = Math.max(0, subtotal - discount + deliveryCharge);
+  const effectiveViewer: VoucherViewerContext = useMemo(
+    () =>
+      viewer || {
+        isSignedIn: Boolean(user),
+        orderCount: 1,
+        userRank: profile?.rank,
+      },
+    [viewer, user, profile?.rank]
+  );
+
+  const eligibleAppliedCoupon =
+    appliedCoupon && isCouponVisibleToUser(appliedCoupon, effectiveViewer)
+      ? appliedCoupon
+      : null;
+
+  const rawDeliveryCharge = subtotal >= settings.freeDeliveryThreshold ? 0 : resolvedZone.charge;
+  const { productDiscount, deliveryDiscount } = useMemo(
+    () => computeCouponDiscountAmount(eligibleAppliedCoupon, subtotal, rawDeliveryCharge),
+    [eligibleAppliedCoupon, subtotal, rawDeliveryCharge]
+  );
+  const deliveryCharge = Math.max(0, rawDeliveryCharge - deliveryDiscount);
+  const grandTotal = Math.max(0, subtotal - productDiscount + deliveryCharge);
+
+  const collectedVoucherList = useMemo(
+    () =>
+      coupons.filter(
+        (c) =>
+          isCouponVisibleToUser(c, effectiveViewer) &&
+          collectedVoucherCodes.includes(c.code.toUpperCase())
+      ),
+    [coupons, collectedVoucherCodes, effectiveViewer]
+  );
 
   const upazilaList = UPAZILAS_BY_DISTRICT[district] || [];
   const unionList = UNIONS_BY_UPAZILA[upazila] || [];
@@ -140,6 +186,25 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
     setUnion('');
   };
 
+  const handleSelectCoupon = (found: Coupon) => {
+    setPromoFeedback('');
+    setPromoCodeInput(found.code);
+    if (!isCouponVisibleToUser(found, effectiveViewer)) {
+      setPromoFeedback('This voucher is reserved for eligible user ranks or new accounts.');
+      return;
+    }
+    if (subtotal < found.minOrder) {
+      setPromoFeedback(`Minimum basket order of ৳${found.minOrder} required for ${found.code}.`);
+      return;
+    }
+    onApplyCoupon?.(found);
+    setPromoFeedback(
+      found.campaignType === 'free_delivery'
+        ? `Applied delivery voucher ${found.code}!`
+        : `Applied ${found.code}!`
+    );
+  };
+
   const handleApplyPromo = (e: React.FormEvent) => {
     e.preventDefault();
     setPromoFeedback('');
@@ -149,16 +214,11 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
       return;
     }
     const found = coupons.find((c) => c.active && c.code.toUpperCase() === code);
-    if (!found) {
-      setPromoFeedback('Invalid or expired promo code.');
+    if (!found || !isCouponVisibleToUser(found, effectiveViewer)) {
+      setPromoFeedback('Invalid, hidden, or rank-restricted promo code.');
       return;
     }
-    if (subtotal < found.minOrder) {
-      setPromoFeedback(`Minimum basket order of ৳${found.minOrder} required for ${found.code}.`);
-      return;
-    }
-    onApplyCoupon?.(found);
-    setPromoFeedback(`Applied ${found.code}!`);
+    handleSelectCoupon(found);
   };
 
   const validateDeliveryFields = (): boolean => {
@@ -284,8 +344,8 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
           )
         ).slice(0, 20),
         subtotal,
-        discount,
-        couponCode: appliedCoupon?.code || '',
+        discount: productDiscount,
+        couponCode: eligibleAppliedCoupon?.code || '',
         deliveryCharge,
         total: grandTotal,
         paymentMethod,
@@ -650,12 +710,17 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
                   <span>Delivery</span>
                   <span className="font-mono tabular-nums text-[var(--ku-text)]">
                     {deliveryCharge === 0 ? 'Free' : `৳${deliveryCharge.toLocaleString()}`}
+                    {deliveryDiscount > 0 && rawDeliveryCharge > 0 && (
+                      <span className="ml-1.5 text-[11px] text-[var(--ku-primary)]">
+                        (-৳{deliveryDiscount})
+                      </span>
+                    )}
                   </span>
                 </div>
-                {discount > 0 && (
+                {productDiscount > 0 && (
                   <div className="flex justify-between text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)]">
                     <span>Discount ({appliedCoupon?.code})</span>
-                    <span className="font-mono tabular-nums">-৳{discount.toLocaleString()}</span>
+                    <span className="font-mono tabular-nums">-৳{productDiscount.toLocaleString()}</span>
                   </div>
                 )}
                 <div className="flex justify-between text-base font-bold text-[var(--ku-text)] pt-3 border-t border-[var(--ku-border)]">
@@ -932,69 +997,105 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
           <BasketHealthAnalyticsCard items={items} />
 
           <div className="ku-surface-card border border-[var(--ku-border)] rounded-2xl p-5 sm:p-6 space-y-4">
-            <h2 className="text-base font-display font-semibold text-[var(--ku-text)] border-b border-[var(--ku-border)] pb-3">
-              Order Summary &amp; Promo Code
-            </h2>
+                <div className="space-y-3">
+                  <h2 className="text-base font-display font-semibold text-[var(--ku-text)] border-b border-[var(--ku-border)] pb-3">
+                    Order Summary &amp; Vouchers
+                  </h2>
 
-            {/* Inline Promo Code Box matching Panel 04 */}
-            <form onSubmit={handleApplyPromo} className="space-y-2">
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <Tag className="h-3.5 w-3.5 text-[var(--ku-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={promoCodeInput}
-                    onChange={(e) => setPromoCodeInput(e.target.value)}
-                    placeholder="Enter promo code"
-                    className="w-full pl-8 pr-3 py-2 rounded-lg border border-[var(--ku-border)] bg-[var(--ku-surface-alt)] text-[var(--ku-text)] text-xs font-mono uppercase focus:outline-none focus:border-[var(--ku-primary)]"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="px-4 py-2 ku-btn-radius bg-[var(--ku-primary)] text-white text-xs font-semibold hover:opacity-95 whitespace-nowrap"
-                >
-                  Apply
-                </button>
-              </div>
-              {promoFeedback && (
-                <p className="text-[11px] font-medium text-[var(--ku-secondary)]">{promoFeedback}</p>
-              )}
-              {appliedCoupon && (
-                <div className="flex items-center justify-between text-[11px] text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)] font-medium">
-                  <span>Active coupon: {appliedCoupon.code}</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onApplyCoupon?.(null);
-                      setPromoCodeInput('');
-                    }}
-                    className="underline"
-                  >
-                    Remove
-                  </button>
-                </div>
-              )}
-            </form>
+                  {collectedVoucherList.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-bold text-[var(--ku-muted)] flex items-center gap-1.5">
+                        <Ticket className="h-3.5 w-3.5 text-[var(--ku-primary)]" />
+                        Collected Vouchers (Tap to Apply)
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {collectedVoucherList.map((vc) => {
+                          const active = eligibleAppliedCoupon?.code.toUpperCase() === vc.code.toUpperCase();
+                          return (
+                            <button
+                              key={vc.id}
+                              type="button"
+                              onClick={() => handleSelectCoupon(vc)}
+                              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition ${
+                                active
+                                  ? 'bg-[var(--ku-primary)] text-white border-[var(--ku-primary)]'
+                                  : 'bg-[var(--ku-primary-soft)] dark:bg-slate-800 border-[var(--ku-primary-soft-border)] text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)] hover:opacity-90'
+                              }`}
+                            >
+                              {vc.code} · {vc.type === 'percentage' ? `${vc.value}%` : `৳${vc.value}`} off
+                              {vc.campaignType === 'free_delivery' ? ' (Delivery)' : ''}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
-            <div className="space-y-2 border-t border-[var(--ku-border)] pt-4 text-sm">
-              <div className="flex justify-between text-[var(--ku-muted)]">
-                <span>Subtotal</span>
-                <span className="font-mono tabular-nums text-[var(--ku-text)]">৳{subtotal.toLocaleString()}</span>
-              </div>
-              {discount > 0 && (
-                <div className="flex justify-between text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)]">
-                  <span>Coupon ({appliedCoupon?.code})</span>
-                  <span className="font-mono tabular-nums">-৳{discount.toLocaleString()}</span>
+                  {/* Inline Promo Code Box */}
+                  <form onSubmit={handleApplyPromo} className="space-y-2">
+                    <div className="flex gap-2">
+                      <div className="relative flex-1">
+                        <Tag className="h-3.5 w-3.5 text-[var(--ku-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={promoCodeInput}
+                          onChange={(e) => setPromoCodeInput(e.target.value)}
+                          placeholder="Enter promo code"
+                          className="w-full pl-8 pr-3 py-2 rounded-lg border border-[var(--ku-border)] bg-[var(--ku-surface-alt)] text-[var(--ku-text)] text-xs font-mono uppercase focus:outline-none focus:border-[var(--ku-primary)]"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="px-4 py-2 ku-btn-radius bg-[var(--ku-primary)] text-white text-xs font-semibold hover:opacity-95 whitespace-nowrap"
+                      >
+                        Apply
+                      </button>
+                    </div>
+                    {promoFeedback && (
+                      <p className="text-[11px] font-medium text-[var(--ku-secondary)]">{promoFeedback}</p>
+                    )}
+                    {eligibleAppliedCoupon && (
+                      <div className="flex items-center justify-between text-[11px] text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)] font-medium">
+                        <span>Active coupon: {eligibleAppliedCoupon.code}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onApplyCoupon?.(null);
+                            setPromoCodeInput('');
+                          }}
+                          className="underline"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    )}
+                  </form>
                 </div>
-              )}
-              <div className="flex justify-between text-[var(--ku-muted)]">
-                <span>
-                  Delivery ({resolvedZone.name} · {resolvedZone.estimatedDays})
-                </span>
-                <span className="font-mono tabular-nums text-[var(--ku-text)]">
-                  {deliveryCharge === 0 ? 'Free' : `৳${deliveryCharge.toLocaleString()}`}
-                </span>
-              </div>
+
+                <div className="space-y-2 border-t border-[var(--ku-border)] pt-4 text-sm">
+                  <div className="flex justify-between text-[var(--ku-muted)]">
+                    <span>Subtotal</span>
+                    <span className="font-mono tabular-nums text-[var(--ku-text)]">৳{subtotal.toLocaleString()}</span>
+                  </div>
+                  {productDiscount > 0 && (
+                    <div className="flex justify-between text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)]">
+                      <span>Voucher ({appliedCoupon?.code})</span>
+                      <span className="font-mono tabular-nums">-৳{productDiscount.toLocaleString()}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-[var(--ku-muted)]">
+                    <span>
+                      Delivery ({resolvedZone.name} · {resolvedZone.estimatedDays})
+                    </span>
+                    <span className="font-mono tabular-nums text-[var(--ku-text)]">
+                      {deliveryCharge === 0 ? 'Free' : `৳${deliveryCharge.toLocaleString()}`}
+                      {deliveryDiscount > 0 && rawDeliveryCharge > 0 && (
+                        <span className="ml-1.5 text-[11px] text-[var(--ku-primary)]">
+                          (-৳{deliveryDiscount})
+                        </span>
+                      )}
+                    </span>
+                  </div>
               <div className="flex justify-between text-base font-bold text-[var(--ku-text)] pt-3 border-t border-[var(--ku-border)]">
                 <span>Grand Total</span>
                 <span className="font-mono tabular-nums text-lg text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)]">

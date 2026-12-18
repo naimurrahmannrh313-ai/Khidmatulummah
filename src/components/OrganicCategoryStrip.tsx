@@ -279,7 +279,10 @@ export const OrganicCategoryStrip: React.FC<OrganicCategoryStripProps> = ({
                 </div>
 
                 <div className="min-w-0 flex-1 pr-5">
-                  <p className="text-sm sm:text-[15px] font-black tracking-tight text-[#081149] dark:text-[#E8EDF8] truncate group-hover:text-[var(--ku-primary)] dark:group-hover:text-[var(--ku-primary-light)]">
+                  <p
+                    className="text-sm sm:text-[15px] font-black tracking-tight text-[#081149] dark:text-[#E8EDF8] truncate group-hover:text-[var(--ku-primary)] dark:group-hover:text-[var(--ku-primary-light)]"
+                    style={cat.textColor ? { color: cat.textColor } : undefined}
+                  >
                     {cat.bengaliName || cat.name}
                   </p>
                   <p className="text-[11px] font-semibold text-[#50607A] dark:text-[#8A9BB5] truncate mt-0.5">

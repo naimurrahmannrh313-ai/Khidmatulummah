@@ -1,3 +1,11 @@
+import type { ThemeSettings } from '../types.ts';
+
+export const DEFAULT_BRAND_GREEN = '#16a34a';
+export const DEFAULT_SECONDARY_GREEN = '#15803d';
+export const DEFAULT_ACCENT_AMBER = '#f59e0b';
+export const DEFAULT_CANVAS_GREEN = '#f4fbf6';
+export const THEME_CACHE_KEY = 'ku_cached_theme_v1';
+
 export interface DynamicPaletteTokens {
   primaryHex: string;
   rgbTuple: string;
@@ -21,7 +29,14 @@ export interface DynamicPaletteTokens {
   gradientDeep: string;
 }
 
-function normalizeHex(input?: string, fallback = '#663cbc'): string {
+export interface CachedThemeSnapshot {
+  theme: Partial<ThemeSettings>;
+  darkMode: boolean;
+  primaryColor: string;
+  vars: Record<string, string>;
+}
+
+function normalizeHex(input?: string, fallback = DEFAULT_BRAND_GREEN): string {
   const raw = (input || '').trim();
   if (/^#[0-9a-fA-F]{6}$/.test(raw)) return raw.toLowerCase();
   if (/^#[0-9a-fA-F]{3}$/.test(raw)) {
@@ -64,7 +79,7 @@ function mixHex(hexA: string, hexB: string, weightB: number): string {
 }
 
 export function buildOfferTopUpPalette(primaryColor?: string): DynamicPaletteTokens {
-  const primaryHex = normalizeHex(primaryColor, '#663cbc');
+  const primaryHex = normalizeHex(primaryColor, DEFAULT_BRAND_GREEN);
   const [r, g, b] = hexToRgb(primaryHex);
   const rgbTuple = `${r}, ${g}, ${b}`;
 
@@ -106,7 +121,7 @@ export function buildOfferTopUpPalette(primaryColor?: string): DynamicPaletteTok
   };
 }
 
-export function applyOfferTopUpPaletteToRoot(
+export function buildRootCssVars(
   primaryColor?: string,
   options?: {
     secondaryColor?: string;
@@ -114,25 +129,25 @@ export function applyOfferTopUpPaletteToRoot(
     canvasColor?: string;
     surfaceColor?: string;
     isDarkMode?: boolean;
+    buttonStyle?: ThemeSettings['buttonStyle'];
   }
-): DynamicPaletteTokens {
+): { palette: DynamicPaletteTokens; vars: Record<string, string> } {
   const palette = buildOfferTopUpPalette(primaryColor);
-  if (typeof document === 'undefined') return palette;
+  const vars: Record<string, string> = {
+    '--site-color': palette.primaryHex,
+    '--ku-primary': palette.primaryHex,
+    '--ku-primary-rgb': palette.rgbTuple,
+    '--site-color-rgb': palette.rgbTuple,
+    '--ku-primary-light': palette.lightAccentHex,
+    '--ku-primary-dark': palette.darkAccentHex,
+    '--ku-primary-soft': palette.softBgHex,
+    '--ku-primary-soft-border': palette.softBorderHex,
+    '--ku-gradient-primary': palette.gradientPrimary,
+    '--ku-gradient-deep': palette.gradientDeep,
+    '--ku-gradient-hero': palette.gradientHero,
+    '--color-primary-DEFAULT': palette.primaryHex,
+  };
 
-  const root = document.documentElement;
-  root.style.setProperty('--site-color', palette.primaryHex);
-  root.style.setProperty('--ku-primary', palette.primaryHex);
-  root.style.setProperty('--ku-primary-rgb', palette.rgbTuple);
-  root.style.setProperty('--site-color-rgb', palette.rgbTuple);
-  root.style.setProperty('--ku-primary-light', palette.lightAccentHex);
-  root.style.setProperty('--ku-primary-dark', palette.darkAccentHex);
-  root.style.setProperty('--ku-primary-soft', palette.softBgHex);
-  root.style.setProperty('--ku-primary-soft-border', palette.softBorderHex);
-  root.style.setProperty('--ku-gradient-primary', palette.gradientPrimary);
-  root.style.setProperty('--ku-gradient-deep', palette.gradientDeep);
-  root.style.setProperty('--ku-gradient-hero', palette.gradientHero);
-
-  // Full Tailwind/OfferTopUp 50..950 scale
   const scale: Array<[string, string]> = [
     ['50', palette.shade50],
     ['100', palette.shade100],
@@ -148,35 +163,163 @@ export function applyOfferTopUpPaletteToRoot(
   ];
 
   scale.forEach(([step, hex]) => {
-    root.style.setProperty(`--ku-primary-${step}`, hex);
-    root.style.setProperty(`--color-primary-${step}`, hex);
+    vars[`--ku-primary-${step}`] = hex;
+    vars[`--color-primary-${step}`] = hex;
   });
-  root.style.setProperty('--color-primary-DEFAULT', palette.primaryHex);
 
   if (options?.secondaryColor) {
-    root.style.setProperty('--ku-secondary', options.secondaryColor);
+    vars['--ku-secondary'] = options.secondaryColor;
   }
   if (options?.accentColor) {
-    root.style.setProperty('--ku-accent', options.accentColor);
+    vars['--ku-accent'] = options.accentColor;
+  }
+  if (options?.buttonStyle) {
+    const radiusMap = {
+      rounded: '0.5rem',
+      pill: '9999px',
+      sharp: '0.25rem',
+    };
+    vars['--ku-btn-radius'] = radiusMap[options.buttonStyle] || '0.5rem';
   }
 
   if (!options?.isDarkMode) {
-    root.style.setProperty('--ku-bg', options?.canvasColor || '#F5F7FC');
-    root.style.setProperty('--ku-card', options?.surfaceColor || '#FFFFFF');
-    root.style.setProperty('--ku-surface-alt', '#F1F5F9');
-    root.style.setProperty('--ku-text', '#081149');
-    root.style.setProperty('--ku-body', '#263244');
-    root.style.setProperty('--ku-muted', '#50607A');
-    root.style.setProperty('--ku-border', '#DFE6EE');
+    vars['--ku-bg'] = options?.canvasColor || DEFAULT_CANVAS_GREEN;
+    vars['--ku-card'] = options?.surfaceColor || '#FFFFFF';
+    vars['--ku-surface-alt'] = '#F1F5F9';
+    vars['--ku-text'] = '#081149';
+    vars['--ku-body'] = '#263244';
+    vars['--ku-muted'] = '#50607A';
+    vars['--ku-border'] = '#DFE6EE';
   } else {
-    root.style.setProperty('--ku-bg', '#0B1117');
-    root.style.setProperty('--ku-card', '#111923');
-    root.style.setProperty('--ku-surface-alt', '#18222E');
-    root.style.setProperty('--ku-text', '#E8EDF8');
-    root.style.setProperty('--ku-body', '#CBD5E1');
-    root.style.setProperty('--ku-muted', '#8A9BB5');
-    root.style.setProperty('--ku-border', '#233040');
+    vars['--ku-bg'] = '#0B1117';
+    vars['--ku-card'] = '#111923';
+    vars['--ku-surface-alt'] = '#18222E';
+    vars['--ku-text'] = '#E8EDF8';
+    vars['--ku-body'] = '#CBD5E1';
+    vars['--ku-muted'] = '#8A9BB5';
+    vars['--ku-border'] = '#233040';
   }
 
+  return { palette, vars };
+}
+
+export function applyOfferTopUpPaletteToRoot(
+  primaryColor?: string,
+  options?: {
+    secondaryColor?: string;
+    accentColor?: string;
+    canvasColor?: string;
+    surfaceColor?: string;
+    isDarkMode?: boolean;
+    buttonStyle?: ThemeSettings['buttonStyle'];
+  }
+): DynamicPaletteTokens {
+  const { palette, vars } = buildRootCssVars(primaryColor, options);
+  if (typeof document === 'undefined') return palette;
+
+  const root = document.documentElement;
+  Object.entries(vars).forEach(([key, value]) => {
+    root.style.setProperty(key, value);
+  });
+
   return palette;
+}
+
+export function readCachedThemeSnapshot(): Partial<ThemeSettings> | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(THEME_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedThemeSnapshot>;
+    return parsed?.theme || null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedThemeSnapshot(
+  theme: Partial<ThemeSettings>,
+  isDarkMode: boolean
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const primaryColor = normalizeHex(theme.primaryColor, DEFAULT_BRAND_GREEN);
+    const { vars } = buildRootCssVars(primaryColor, {
+      secondaryColor: theme.secondaryColor || DEFAULT_SECONDARY_GREEN,
+      accentColor: theme.accentColor || DEFAULT_ACCENT_AMBER,
+      canvasColor: theme.canvasColor || DEFAULT_CANVAS_GREEN,
+      surfaceColor: theme.surfaceColor || '#FFFFFF',
+      isDarkMode,
+      buttonStyle: theme.buttonStyle,
+    });
+    const snapshot: CachedThemeSnapshot = {
+      theme: {
+        primaryColor,
+        secondaryColor: theme.secondaryColor || DEFAULT_SECONDARY_GREEN,
+        accentColor: theme.accentColor || DEFAULT_ACCENT_AMBER,
+        canvasColor: theme.canvasColor || DEFAULT_CANVAS_GREEN,
+        surfaceColor: theme.surfaceColor || '#FFFFFF',
+        headerBgColor: theme.headerBgColor || '#FFFFFF',
+        themeStyle: theme.themeStyle,
+        themePresetId: theme.themePresetId,
+        typography: theme.typography,
+        buttonStyle: theme.buttonStyle,
+        productCardDensity: theme.productCardDensity,
+        headerLayout: theme.headerLayout,
+        footerLayout: theme.footerLayout,
+        darkMode: Boolean(theme.darkMode),
+        logoUrl: theme.logoUrl || '',
+        faviconUrl: theme.faviconUrl || '/icon.svg',
+      },
+      darkMode: isDarkMode,
+      primaryColor,
+      vars,
+    };
+    window.localStorage.setItem(THEME_CACHE_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Ignore storage errors in private browsing or restricted contexts
+  }
+}
+
+export function applyCachedThemeSnapshotSync(): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  try {
+    const cached = readCachedThemeSnapshot();
+    let darkOverride: boolean | null = null;
+    try {
+      const dm = window.localStorage.getItem('ku_dark_mode');
+      darkOverride = dm === null ? null : dm === 'true';
+    } catch {
+      darkOverride = null;
+    }
+
+    const isDark =
+      darkOverride !== null ? darkOverride : Boolean(cached?.darkMode);
+    const primary = cached?.primaryColor || DEFAULT_BRAND_GREEN;
+
+    applyOfferTopUpPaletteToRoot(primary, {
+      secondaryColor: cached?.secondaryColor || DEFAULT_SECONDARY_GREEN,
+      accentColor: cached?.accentColor || DEFAULT_ACCENT_AMBER,
+      canvasColor: cached?.canvasColor || DEFAULT_CANVAS_GREEN,
+      surfaceColor: cached?.surfaceColor || '#FFFFFF',
+      isDarkMode: isDark,
+      buttonStyle: cached?.buttonStyle,
+    });
+
+    const root = document.documentElement;
+    if (isDark) {
+      root.classList.add('dark');
+      root.setAttribute('data-theme', 'dark');
+    } else {
+      root.classList.remove('dark');
+      root.setAttribute('data-theme', 'light');
+    }
+
+    const themeMeta = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null;
+    if (themeMeta) {
+      themeMeta.content = primary;
+    }
+  } catch {
+    // Ignore pre-hydration sync errors
+  }
 }

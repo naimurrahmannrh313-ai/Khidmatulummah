@@ -512,14 +512,17 @@ export async function saveProductAdmin(product: Omit<Product, 'createdAt' | 'upd
   const safeId = product.id.replace(/[^a-zA-Z0-9_\-]/g, '') || makeSafeId('prod');
   const ref = doc(db, 'products', safeId);
 
-  const sanitizedVariants = (product.variants || []).slice(0, 12).map((v) => ({
-    id: v.id || makeSafeId('var'),
-    weight: String(v.weight || '500g').slice(0, 40),
-    sku: String(v.sku || product.sku).slice(0, 60),
-    regularPrice: Math.max(0, Number(v.regularPrice) || 0),
-    salePrice: Math.max(0, Number(v.salePrice) || 0),
-    stock: Math.max(0, Number(v.stock) || 0),
-  }));
+  const sanitizedVariants = (product.variants || []).slice(0, 12).map((v) =>
+    omitUndefined({
+      id: v.id || makeSafeId('var'),
+      weight: String(v.weight || '500g').slice(0, 40),
+      sku: String(v.sku || product.sku).slice(0, 60),
+      regularPrice: Math.max(0, Number(v.regularPrice) || 0),
+      salePrice: Math.max(0, Number(v.salePrice) || 0),
+      stock: Math.max(0, Number(v.stock) || 0),
+      image: v.image ? String(v.image).trim().slice(0, 500) : undefined,
+    } as Record<string, unknown>)
+  );
 
   const sanitizedTiers = product.bulkTiers?.slice(0, 6).map((t) =>
     omitUndefined({
@@ -542,6 +545,8 @@ export async function saveProductAdmin(product: Omit<Product, 'createdAt' | 'upd
     shortDescription: product.shortDescription ? String(product.shortDescription).slice(0, 500) : undefined,
     longDescription: product.longDescription ? String(product.longDescription).slice(0, 8000) : undefined,
     images: (product.images || []).filter(Boolean).slice(0, 25),
+    videoUrl: product.videoUrl ? String(product.videoUrl).trim().slice(0, 500) : undefined,
+    videoCount: product.videoUrl ? Math.max(1, Number(product.videoCount) || 1) : product.videoCount,
     variants: sanitizedVariants,
     bulkTiers: sanitizedTiers && sanitizedTiers.length > 0 ? sanitizedTiers : undefined,
     wholesalePrice: product.wholesalePrice !== undefined ? Math.max(0, Number(product.wholesalePrice) || 0) : undefined,
@@ -609,11 +614,53 @@ export async function saveCategoryAdmin(cat: Omit<Category, 'createdAt' | 'updat
     const snap = isNew ? null : await getDoc(ref);
     const createdAt = snap && snap.exists() ? snap.data().createdAt : now;
     const batch = writeBatch(db);
-    batch.set(ref, { ...cat, createdAt, updatedAt: now });
+    batch.set(ref, omitUndefined({ ...cat, createdAt, updatedAt: now }));
     appendActivityToBatch(batch, now, isNew ? 'Create Category' : 'Update Category', cat.name);
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `categories/${cat.id}`);
+  }
+}
+
+export async function reorderCategoriesAdmin(orderedCategories: Category[]) {
+  if (orderedCategories.length === 0) return;
+  const now = serverTimestamp();
+  try {
+    const snaps = await Promise.all(
+      orderedCategories.map((c) => getDoc(doc(db, 'categories', c.id)))
+    );
+    const batch = writeBatch(db);
+    orderedCategories.forEach((cat, idx) => {
+      const ref = doc(db, 'categories', cat.id);
+      const snap = snaps[idx];
+      const existingData = snap && snap.exists() ? snap.data() : null;
+      const createdAt = existingData?.createdAt ?? now;
+      const cleanPayload = omitUndefined({
+        id: cat.id,
+        name: cat.name,
+        bengaliName: cat.bengaliName,
+        slug: cat.slug,
+        description: cat.description,
+        image: cat.image,
+        textColor: cat.textColor,
+        displayOrder: idx + 1,
+        active: cat.active,
+        seoTitle: cat.seoTitle,
+        seoDescription: cat.seoDescription,
+        createdAt,
+        updatedAt: now,
+      });
+      batch.set(ref, cleanPayload);
+    });
+    appendActivityToBatch(
+      batch,
+      now,
+      'Reorder Categories',
+      `${orderedCategories.length} categories renumbered (1-${orderedCategories.length})`
+    );
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'categories/reorder');
   }
 }
 
@@ -649,16 +696,39 @@ export async function saveBannerAdmin(banner: Omit<Banner, 'createdAt' | 'update
 
 export async function saveCouponAdmin(coupon: Omit<Coupon, 'createdAt' | 'updatedAt'>, isNew: boolean) {
   const now = serverTimestamp();
-  const ref = doc(db, 'coupons', coupon.id);
+  const safeId = coupon.id.replace(/[^a-zA-Z0-9_\-]/g, '') || makeSafeId('coup');
+  const ref = doc(db, 'coupons', safeId);
+  const cleanPayload = omitUndefined({
+    id: safeId,
+    code: String(coupon.code || '').trim().toUpperCase().slice(0, 40),
+    title: coupon.title ? String(coupon.title).trim().slice(0, 140) : undefined,
+    campaignType: coupon.campaignType || 'coupon',
+    type: coupon.type === 'fixed' ? 'fixed' : 'percentage',
+    value: Math.max(0, Number(coupon.value) || 0),
+    minOrder: Math.max(0, Number(coupon.minOrder) || 0),
+    maxDiscount: coupon.maxDiscount !== undefined ? Math.max(0, Number(coupon.maxDiscount) || 0) : undefined,
+    usageLimit: coupon.usageLimit !== undefined ? Math.max(0, Number(coupon.usageLimit) || 0) : undefined,
+    usedCount: coupon.usedCount !== undefined ? Math.max(0, Number(coupon.usedCount) || 0) : 0,
+    startsAt: coupon.startsAt ? String(coupon.startsAt).trim().slice(0, 40) : undefined,
+    expiresAt: coupon.expiresAt ? String(coupon.expiresAt).trim().slice(0, 40) : undefined,
+    active: Boolean(coupon.active),
+    collectible: coupon.collectible !== undefined ? Boolean(coupon.collectible) : true,
+    audienceType: coupon.audienceType || 'hidden',
+    targetRanks: Array.isArray(coupon.targetRanks)
+      ? coupon.targetRanks.filter((r) => typeof r === 'string' && r.trim()).slice(0, 10)
+      : undefined,
+    description: coupon.description ? String(coupon.description).trim().slice(0, 300) : undefined,
+    terms: coupon.terms ? String(coupon.terms).trim().slice(0, 600) : undefined,
+  } as Record<string, unknown>);
   try {
     const snap = isNew ? null : await getDoc(ref);
     const createdAt = snap && snap.exists() ? snap.data().createdAt : now;
     const batch = writeBatch(db);
-    batch.set(ref, { ...coupon, createdAt, updatedAt: now });
-    appendActivityToBatch(batch, now, isNew ? 'Create Coupon' : 'Update Coupon', coupon.code);
+    batch.set(ref, { ...cleanPayload, createdAt, updatedAt: now });
+    appendActivityToBatch(batch, now, isNew ? 'Create Coupon' : 'Update Coupon', String(cleanPayload.code || safeId));
     await batch.commit();
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `coupons/${coupon.id}`);
+    handleFirestoreError(err, OperationType.WRITE, `coupons/${safeId}`);
   }
 }
 
@@ -885,7 +955,14 @@ export async function saveAdminRoleUser(adminUser: Omit<AdminUser, 'createdAt' |
 
 export async function updateCustomerAdmin(
   uid: string,
-  updates: { group?: CustomerProfile['group']; blocked?: boolean; loyaltyPoints?: number; walletBalance?: number; notes?: string }
+  updates: {
+    group?: CustomerProfile['group'];
+    rank?: CustomerProfile['rank'];
+    blocked?: boolean;
+    loyaltyPoints?: number;
+    walletBalance?: number;
+    notes?: string;
+  }
 ) {
   try {
     const now = serverTimestamp();

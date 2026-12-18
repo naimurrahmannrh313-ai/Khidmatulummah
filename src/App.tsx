@@ -73,6 +73,7 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAComponents.t
 import { ResilientImage, resolveAppAssetUrl } from './components/ResilientImage.tsx';
 import { ShopView } from './components/ShopView.tsx';
 import { TraceabilityView } from './components/TraceabilityView.tsx';
+import { VoucherStrip } from './components/VoucherStrip.tsx';
 import {
   DEFAULT_THEME_SETTINGS,
   IMG_BANNER_PANTRY,
@@ -101,12 +102,22 @@ import {
 import {
   deleteDocAdmin,
   ensureUserProfile,
+  fetchCustomerOrdersPage,
   isVideoMediaType,
   seedStorefrontData,
   submitRfqRequest,
   updateCustomerProfileFields,
 } from './lib/firestoreStore.ts';
-import { applyOfferTopUpPaletteToRoot } from './lib/themePalette.ts';
+import {
+  applyOfferTopUpPaletteToRoot,
+  readCachedThemeSnapshot,
+  writeCachedThemeSnapshot,
+} from './lib/themePalette.ts';
+import {
+  computeCustomerRank,
+  isCouponVisibleToUser,
+  type VoucherViewerContext,
+} from './lib/userRanks.ts';
 import type {
   AdminUser,
   Banner,
@@ -252,6 +263,10 @@ export default function App() {
     }
   });
   const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
+  const [userOrderStats, setUserOrderStats] = useState<{ count: number; totalSpend: number }>({
+    count: 0,
+    totalSpend: 0,
+  });
   const [wishlist, setWishlist] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem('ku_wishlist_v1');
@@ -282,6 +297,7 @@ export default function App() {
       return null;
     }
   });
+  const [cachedTheme] = useState(() => readCachedThemeSnapshot());
   const [topBannerDismissed, setTopBannerDismissed] = useState(false);
   const [heroSlideIdx, setHeroSlideIdx] = useState(0);
   const [openerVisible, setOpenerVisible] = useState(() => initialRoute.view === 'home');
@@ -396,6 +412,36 @@ export default function App() {
     }
   }, []);
 
+  const refreshUserOrderStats = useCallback(async (uid: string) => {
+    try {
+      const page = await fetchCustomerOrdersPage(uid, 50);
+      const validOrders = page.items.filter(
+        (o) => o.status !== 'Cancelled' && o.status !== 'Refunded'
+      );
+      setUserOrderStats({
+        count: validOrders.length,
+        totalSpend: validOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0),
+      });
+    } catch {
+      // Non-blocking fallback
+    }
+  }, []);
+
+  const voucherViewer: VoucherViewerContext = useMemo(
+    () => ({
+      isSignedIn: Boolean(user),
+      orderCount: userOrderStats.count,
+      userRank: computeCustomerRank(userOrderStats.totalSpend, profile?.rank).name,
+    }),
+    [user, userOrderStats.count, userOrderStats.totalSpend, profile?.rank]
+  );
+
+  useEffect(() => {
+    if (appliedCoupon && !isCouponVisibleToUser(appliedCoupon, voucherViewer)) {
+      setAppliedCoupon(null);
+    }
+  }, [appliedCoupon, voucherViewer]);
+
   // Auth listener & Admin bootstrap
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (u) => {
@@ -406,6 +452,7 @@ export default function App() {
         setIsApprovedMerchantUser(false);
         setCurrentAdminUser(null);
         setProfile(null);
+        setUserOrderStats({ count: 0, totalSpend: 0 });
         setAuthReady(true);
         return;
       }
@@ -449,7 +496,7 @@ export default function App() {
       setCurrentAdminUser(staffRecord);
       setAuthReady(true);
 
-      await refreshProfile(u);
+      await Promise.all([refreshProfile(u), refreshUserOrderStats(u.uid)]);
 
       if (adminFlag) {
         try {
@@ -460,7 +507,7 @@ export default function App() {
       }
     });
     return () => unsub();
-  }, [refreshProfile]);
+  }, [refreshProfile, refreshUserOrderStats]);
 
   // Bounded & On-Demand Firestore Storefront Loading (eliminates unbounded full-collection reads)
   useEffect(() => {
@@ -647,13 +694,16 @@ export default function App() {
       return isWeakOrLegacy ? { ...cat, image: seedImg } : cat;
     };
 
-    if (dbCategories.length === 0) return SEED_CATEGORIES;
+    const byOrder = (list: Category[]) =>
+      [...list].sort((a, b) => (Number(a.displayOrder) || 999) - (Number(b.displayOrder) || 999));
+
+    if (dbCategories.length === 0) return byOrder(SEED_CATEGORIES);
     if (dbSettings?.catalogSeedVersion === 'v2-54') {
-      return dbCategories.map(normalizeCategoryImage);
+      return byOrder(dbCategories.map(normalizeCategoryImage));
     }
     const byId = new Map(SEED_CATEGORIES.map((c) => [c.id, c]));
     dbCategories.forEach((c) => byId.set(c.id, normalizeCategoryImage(c)));
-    return Array.from(byId.values());
+    return byOrder(Array.from(byId.values()));
   }, [dbCategories, dbSettings?.catalogSeedVersion]);
 
   const baseProducts = useMemo(() => {
@@ -729,18 +779,25 @@ export default function App() {
       ? rawSettings
       : { ...rawSettings, whatsappNumber: effectiveWaNumber };
   const activeTheme = useMemo(() => {
+    if (dbSettings?.theme) {
+      return { ...DEFAULT_THEME_SETTINGS, ...dbSettings.theme };
+    }
+    if (cachedTheme) {
+      return { ...DEFAULT_THEME_SETTINGS, ...cachedTheme };
+    }
     return { ...DEFAULT_THEME_SETTINGS, ...(settings.theme || {}) };
-  }, [settings.theme]);
+  }, [dbSettings, cachedTheme, settings.theme]);
   const isDarkMode = userDarkOverride !== null ? userDarkOverride : activeTheme.darkMode;
 
   useEffect(() => {
     const root = document.documentElement;
-    applyOfferTopUpPaletteToRoot(activeTheme.primaryColor || '#663cbc', {
-      secondaryColor: activeTheme.secondaryColor || '#081149',
-      accentColor: activeTheme.accentColor || '#F56B01',
+    applyOfferTopUpPaletteToRoot(activeTheme.primaryColor || '#16A34A', {
+      secondaryColor: activeTheme.secondaryColor || '#15803D',
+      accentColor: activeTheme.accentColor || '#F59E0B',
       canvasColor: activeTheme.canvasColor,
       surfaceColor: activeTheme.surfaceColor,
       isDarkMode,
+      buttonStyle: activeTheme.buttonStyle,
     });
 
     const radiusMap = {
@@ -783,9 +840,13 @@ export default function App() {
 
     const themeMeta = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null;
     if (themeMeta) {
-      themeMeta.content = activeTheme.primaryColor || '#663cbc';
+      themeMeta.content = activeTheme.primaryColor || '#16A34A';
     }
-  }, [activeTheme, isDarkMode]);
+
+    if (dbSettings) {
+      writeCachedThemeSnapshot(activeTheme, isDarkMode);
+    }
+  }, [activeTheme, isDarkMode, dbSettings]);
 
   const toggleDarkMode = () => {
     const next = !isDarkMode;
@@ -1271,7 +1332,7 @@ export default function App() {
       {openerVisible && (
         <div
           aria-hidden="true"
-          className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#f8f9fc] dark:bg-[#0B1117] transition-opacity duration-300 pointer-events-none ${
+          className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[var(--ku-bg)] dark:bg-[#0B1117] transition-opacity duration-300 pointer-events-none ${
             openerFading ? 'opacity-0' : 'opacity-100'
           }`}
         >
@@ -1389,7 +1450,7 @@ export default function App() {
                   type="submit"
                   aria-label="Search"
                   className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-white transition hover:opacity-90"
-                  style={{ backgroundColor: 'var(--ku-primary, #663cbc)' }}
+                  style={{ backgroundColor: 'var(--ku-primary, #16a34a)' }}
                 >
                   <Search className="h-3.5 w-3.5" />
                 </button>
@@ -1526,8 +1587,8 @@ export default function App() {
                   onClick={() => navigate('login')}
                   className="hidden md:inline-flex items-center justify-center whitespace-nowrap rounded-md text-xs sm:text-sm font-bold text-white shadow-sm hover:opacity-95 h-9 px-4 sm:px-5 transition shrink-0"
                   style={{
-                    backgroundColor: 'var(--ku-primary, #663cbc)',
-                    border: '2px solid var(--ku-primary, #663cbc)',
+                    backgroundColor: 'var(--ku-primary, #16a34a)',
+                    border: '2px solid var(--ku-primary, #16a34a)',
                   }}
                 >
                   লগইন
@@ -1554,7 +1615,7 @@ export default function App() {
                 type="submit"
                 aria-label="Search"
                 className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-white"
-                style={{ backgroundColor: 'var(--ku-primary, #663cbc)' }}
+                style={{ backgroundColor: 'var(--ku-primary, #16a34a)' }}
               >
                 <Search className="h-3.5 w-3.5" />
               </button>
@@ -1677,8 +1738,11 @@ export default function App() {
                               />
                             </div>
                           </div>
-                          <span className="text-xs font-bold text-slate-700 dark:text-slate-200 truncate">
-                            {cat.name}
+                          <span
+                            className="text-xs font-bold text-slate-700 dark:text-slate-200 truncate"
+                            style={cat.textColor ? { color: cat.textColor } : undefined}
+                          >
+                            {cat.bengaliName || cat.name}
                           </span>
                         </div>
                         <span className="text-[10px] font-mono text-slate-400 shrink-0">
@@ -1780,7 +1844,7 @@ export default function App() {
                               }
                             }}
                             className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-md hover:opacity-95 transition"
-                            style={{ backgroundColor: 'var(--ku-primary, #663cbc)' }}
+                            style={{ backgroundColor: 'var(--ku-primary, #16a34a)' }}
                           >
                             <span>{heroBanner.buttonText || 'অর্ডার করুন'}</span>
                             <ArrowRight className="h-3.5 w-3.5" />
@@ -1911,6 +1975,18 @@ export default function App() {
                 })}
               </div>
 
+              {/* Collectible Store Vouchers & Delivery Discounts Strip */}
+              <VoucherStrip
+                coupons={coupons}
+                viewer={voucherViewer}
+                appliedCoupon={appliedCoupon}
+                onApplyVoucher={(c) => setAppliedCoupon(c)}
+                onNavigateCheckout={() => {
+                  setCheckoutInitialStep('checkout');
+                  navigate('checkout');
+                }}
+              />
+
               {/* Flash Deals · ফ্ল্যাশ অর্গানিক অফার (OfferTopUp Flash Sale Section Style) */}
               {sections.showFlashSale && flashDealProducts.length > 0 && (
                 <section
@@ -2013,7 +2089,9 @@ export default function App() {
                     <div className="min-w-0">
                       <h2 className="ku-section-heading text-lg sm:text-xl font-black tracking-tight text-[#081149] dark:text-[#E8EDF8] truncate">
                         <span>
-                          {category.bengaliName || category.name}{' '}
+                          <span style={category.textColor ? { color: category.textColor } : undefined}>
+                            {category.bengaliName || category.name}
+                          </span>{' '}
                           <span className="text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)]">
                             · {category.name}
                           </span>
@@ -2090,12 +2168,22 @@ export default function App() {
               allProducts={products}
               reviews={reviews}
               batches={batches}
+              coupons={coupons}
+              appliedCoupon={appliedCoupon}
+              voucherViewer={voucherViewer}
+              cartCount={cartCount}
               user={user}
               aiEnabled={settings.aiEnabled}
               whatsappNumber={settings.whatsappNumber}
               wishlist={wishlist}
               compareIds={compareIds}
               canEditProduct={canEditThis}
+              onApplyCoupon={setAppliedCoupon}
+              onOpenCart={() => setCartOpen(true)}
+              onNavigateCheckout={() => {
+                setCheckoutInitialStep('checkout');
+                navigate('checkout');
+              }}
               onEditProduct={(prod) => {
                 if (isAdmin) {
                   setAdminInitialEditProduct(prod);
@@ -2136,6 +2224,7 @@ export default function App() {
             items={cart}
             coupons={coupons}
             appliedCoupon={appliedCoupon}
+            viewer={voucherViewer}
             settings={settings}
             user={user}
             profile={profile}
@@ -2146,6 +2235,9 @@ export default function App() {
             onOrderSuccess={() => {
               setCart([]);
               setAppliedCoupon(null);
+              if (user?.uid) {
+                void refreshUserOrderStats(user.uid);
+              }
             }}
             onTrackOrder={(orderCode) => navigate('track', { trackCode: orderCode })}
           />
@@ -2351,7 +2443,7 @@ export default function App() {
               >
                 <span
                   className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-white shadow-xs"
-                  style={{ backgroundColor: 'var(--ku-primary, #663cbc)' }}
+                  style={{ backgroundColor: 'var(--ku-primary, #16a34a)' }}
                 >
                   <Phone className="h-5 w-5" />
                 </span>

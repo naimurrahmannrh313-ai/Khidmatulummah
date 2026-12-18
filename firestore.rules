@@ -56,7 +56,7 @@ service cloud.firestore {
 
     function isValidCustomerProfile(data) {
       return data.keys().hasAll(['uid', 'name', 'email', 'loyaltyPoints', 'group', 'blocked', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'name', 'email', 'phone', 'altPhone', 'addresses', 'wishlist', 'loyaltyPoints', 'walletBalance', 'referralCode', 'group', 'blocked', 'notes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'email', 'phone', 'altPhone', 'addresses', 'wishlist', 'loyaltyPoints', 'walletBalance', 'referralCode', 'group', 'rank', 'blocked', 'notes', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.email is string && data.email.size() <= 200
@@ -68,6 +68,7 @@ service cloud.firestore {
         && (!('walletBalance' in data) || (data.walletBalance is number && data.walletBalance >= 0 && data.walletBalance <= 10000000))
         && (!('referralCode' in data) || (data.referralCode is string && data.referralCode.size() <= 40))
         && data.group in ['Regular', 'VIP', 'Wholesale']
+        && (!('rank' in data) || data.rank in ['Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Heroic', 'Master', 'Grand Master'])
         && data.blocked is bool
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
         && data.createdAt is timestamp
@@ -76,13 +77,14 @@ service cloud.firestore {
 
     function isValidCategory(data) {
       return data.keys().hasAll(['id', 'name', 'slug', 'displayOrder', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'bengaliName', 'slug', 'description', 'image', 'displayOrder', 'active', 'seoTitle', 'seoDescription', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'bengaliName', 'slug', 'description', 'image', 'textColor', 'displayOrder', 'active', 'seoTitle', 'seoDescription', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && (!('bengaliName' in data) || (data.bengaliName is string && data.bengaliName.size() <= 120))
         && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 140
         && (!('description' in data) || (data.description is string && data.description.size() <= 1000))
         && (!('image' in data) || (data.image is string && data.image.size() <= 500))
+        && (!('textColor' in data) || (data.textColor is string && data.textColor.size() <= 32))
         && data.displayOrder is number
         && data.active is bool
         && (!('seoTitle' in data) || (data.seoTitle is string && data.seoTitle.size() <= 160))
@@ -310,9 +312,14 @@ service cloud.firestore {
 
     function isValidCoupon(data) {
       return data.keys().hasAll(['id', 'code', 'type', 'value', 'minOrder', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'code', 'campaignType', 'type', 'value', 'minOrder', 'maxDiscount', 'usageLimit', 'usedCount', 'expiresAt', 'active', 'description', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'code', 'title', 'campaignType', 'type', 'value', 'minOrder', 'maxDiscount',
+          'usageLimit', 'usedCount', 'startsAt', 'expiresAt', 'active', 'collectible',
+          'audienceType', 'targetRanks', 'description', 'terms', 'createdAt', 'updatedAt'
+        ])
         && isValidId(data.id)
         && data.code is string && data.code.size() >= 2 && data.code.size() <= 40
+        && (!('title' in data) || (data.title is string && data.title.size() <= 140))
         && (!('campaignType' in data) || data.campaignType in ['coupon', 'flash_sale', 'bogo', 'bundle', 'free_delivery'])
         && data.type in ['percentage', 'fixed']
         && data.value is number && data.value >= 0
@@ -320,9 +327,18 @@ service cloud.firestore {
         && (!('maxDiscount' in data) || data.maxDiscount is number)
         && (!('usageLimit' in data) || data.usageLimit is number)
         && (!('usedCount' in data) || data.usedCount is number)
+        && (!('startsAt' in data) || (data.startsAt is string && data.startsAt.size() <= 40))
         && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 40))
         && data.active is bool
+        && (!('collectible' in data) || data.collectible is bool)
+        && (!('audienceType' in data) || data.audienceType in ['hidden', 'new_users', 'ranks', 'all'])
+        && (!('targetRanks' in data) || (
+          data.targetRanks is list
+          && data.targetRanks.size() <= 10
+          && data.targetRanks.hasOnly(['Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Heroic', 'Master', 'Grand Master'])
+        ))
         && (!('description' in data) || (data.description is string && data.description.size() <= 300))
+        && (!('terms' in data) || (data.terms is string && data.terms.size() <= 600))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -644,6 +660,7 @@ service cloud.firestore {
         && incoming().loyaltyPoints == 0
         && (!('walletBalance' in incoming()) || incoming().walletBalance == 0)
         && incoming().group == 'Regular'
+        && (!('rank' in incoming()) || incoming().rank == 'Bronze')
         && incoming().blocked == false
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;

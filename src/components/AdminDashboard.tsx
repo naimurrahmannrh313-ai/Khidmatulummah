@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   BadgeCheck,
   BarChart3,
   Bell,
@@ -76,6 +78,7 @@ import {
   markNotificationReadAdmin,
   placeCustomerOrder,
   recordPurchaseAdmin,
+  reorderCategoriesAdmin,
   resolveMerchantPayoutAdmin,
   saveCategoryAdmin,
   saveProductAdmin,
@@ -367,17 +370,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [pSeoTitle, setPSeoTitle] = useState('');
   const [pSeoDesc, setPSeoDesc] = useState('');
   const [pImage, setPImage] = useState('');
+  const [pVideoUrl, setPVideoUrl] = useState('');
   const [pPublished, setPPublished] = useState(true);
   const [pFeatured, setPFeatured] = useState(false);
   const [pBestSeller, setPBestSeller] = useState(false);
   const [pCombo, setPCombo] = useState(false);
   const [pVariants, setPVariants] = useState<ProductVariant[]>([]);
 
-  // Category Form State
+  // Category Form State (Edit + Text Colour + 1,2 Numbering)
+  const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [catName, setCatName] = useState('');
   const [catBn, setCatBn] = useState('');
   const [catDesc, setCatDesc] = useState('');
-  const [catOrder, setCatOrder] = useState(1);
+  const [catImage, setCatImage] = useState('');
+  const [catTextColor, setCatTextColor] = useState('');
+  const [catOrder, setCatOrder] = useState(() => categories.length + 1);
+  const [catOrderDrafts, setCatOrderDrafts] = useState<Record<string, string>>({});
+  const [catSaving, setCatSaving] = useState(false);
+  const [catStatusMsg, setCatStatusMsg] = useState('');
 
   // Order Management State
   const [orderSearch, setOrderSearch] = useState('');
@@ -955,6 +965,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setPSeoTitle(p.seoTitle || '');
       setPSeoDesc(p.seoDescription || '');
       setPImage(p.images?.[0] || '');
+      setPVideoUrl(p.videoUrl || '');
       setPPublished(p.published);
       setPFeatured(p.featured);
       setPBestSeller(p.bestSeller);
@@ -989,6 +1000,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setPSeoTitle('');
       setPSeoDesc('');
       setPImage('/src/assets/images/product_sundarban_honey_1795617025666.jpg');
+      setPVideoUrl('');
       setPPublished(true);
       setPFeatured(false);
       setPBestSeller(false);
@@ -1095,8 +1107,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 videoCount: linkedVideos.length,
                 videoUrl: (linkedVideos.find((v) => v.is_featured) || linkedVideos[0]).file_url,
               }
-            : editingProduct?.videoUrl
-              ? { videoUrl: editingProduct.videoUrl, videoCount: editingProduct.videoCount || 1 }
+            : pVideoUrl.trim()
+              ? { videoUrl: pVideoUrl.trim(), videoCount: Math.max(1, editingProduct?.videoCount || 1) }
               : {}),
           variants: finalVariants,
           wholesalePrice: Math.max(0, Number(pWholesalePrice) || 0),
@@ -2285,6 +2297,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 placeholder="Primary Image URL (or use Media Gallery tab)"
                                 className={`${INPUT_CLS} sm:col-span-3`}
                               />
+                              <input
+                                value={pVideoUrl}
+                                onChange={(e) => setPVideoUrl(e.target.value)}
+                                placeholder="Product Video URL (MP4 / YouTube / Vimeo — enables corner HQ Video & Quality buttons)"
+                                className={`${INPUT_CLS} sm:col-span-3`}
+                              />
                             </div>
                             <input
                               value={pShortDesc}
@@ -2317,7 +2335,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {/* Variants Editor */}
                             <div className="space-y-2 border-t border-[#EBEDE7] pt-3">
                               <div className="flex items-center justify-between">
-                                <span className="text-xs font-semibold text-[#39453B]">Weight Variants</span>
+                                <span className="text-xs font-semibold text-[#39453B]">
+                                  Product Options &amp; Weight Variants
+                                </span>
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -2335,11 +2355,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   }
                                   className="text-xs font-semibold text-[var(--ku-primary)] hover:underline"
                                 >
-                                  + Add Variant
+                                  + Add Option
                                 </button>
                               </div>
                               {pVariants.map((v, idx) => (
-                                <div key={v.id} className="grid grid-cols-5 gap-2">
+                                <div key={v.id} className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-center">
                                   <input
                                     value={v.weight}
                                     onChange={(e) => {
@@ -2347,7 +2367,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       next[idx] = { ...v, weight: e.target.value };
                                       setPVariants(next);
                                     }}
-                                    placeholder="Weight"
+                                    placeholder="Option / Weight"
                                     className={INPUT_CLS}
                                   />
                                   <input
@@ -2381,6 +2401,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     }}
                                     placeholder="Sale ৳"
                                     className={`${INPUT_CLS} font-mono`}
+                                  />
+                                  <input
+                                    value={v.image || ''}
+                                    onChange={(e) => {
+                                      const next = [...pVariants];
+                                      next[idx] = { ...v, image: e.target.value };
+                                      setPVariants(next);
+                                    }}
+                                    placeholder="Option Thumb URL (optional)"
+                                    className={INPUT_CLS}
                                   />
                                   <div className="flex gap-1">
                                     <input
@@ -3431,100 +3461,515 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             />
           )}
 
-          {/* SECTION: CATEGORIES */}
-          {section === 'categories' && (
-            <div className="space-y-6">
-              <div>
-                <h1 className="text-2xl font-['Plus_Jakarta_Sans','Hind_Siliguri',sans-serif] font-semibold text-[#181E19] tracking-tight">
-                  Categories ({categories.length})
-                </h1>
-                <p className="text-xs text-[#6B756D] mt-0.5">
-                  Organize storefront navigation shelves and bilingual category names.
-                </p>
-              </div>
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const id = makeSafeId('cat');
-                  await saveCategoryAdmin(
-                    {
-                      id,
-                      name: catName.trim(),
-                      bengaliName: catBn.trim(),
-                      slug: catName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-                      description: catDesc.trim(),
-                      displayOrder: Number(catOrder),
-                      active: true,
-                    },
-                    true
-                  );
-                  setCatName('');
-                  setCatBn('');
-                  setCatDesc('');
-                }}
-                className="bg-white border border-[#E4E6DF] rounded-xl p-5 grid grid-cols-1 sm:grid-cols-4 gap-3"
-              >
-                <input
-                  required
-                  value={catName}
-                  onChange={(e) => setCatName(e.target.value)}
-                  placeholder="Category Name"
-                  className={INPUT_CLS}
-                />
-                <input
-                  value={catBn}
-                  onChange={(e) => setCatBn(e.target.value)}
-                  placeholder="Bengali Name"
-                  className={INPUT_CLS}
-                />
-                <input
-                  type="number"
-                  value={catOrder}
-                  onChange={(e) => setCatOrder(Number(e.target.value))}
-                  placeholder="Order"
-                  className={`${INPUT_CLS} font-mono`}
-                />
-                <button
-                  type="submit"
-                  style={{ background: 'var(--ku-gradient-primary)' }}
-                  className="rounded-lg text-white text-xs font-semibold px-4 py-2 hover:opacity-95 whitespace-nowrap"
-                >
-                  Add Category
-                </button>
-              </form>
+          {/* SECTION: CATEGORIES (Edit + Text Colour + 1, 2 Numbering System) */}
+          {section === 'categories' && (() => {
+            const sortedCategories = [...categories].sort(
+              (a, b) => (Number(a.displayOrder) || 999) - (Number(b.displayOrder) || 999)
+            );
+            const resetCatForm = () => {
+              setEditingCategory(null);
+              setCatName('');
+              setCatBn('');
+              setCatDesc('');
+              setCatImage('');
+              setCatTextColor('');
+              setCatOrder(sortedCategories.length + 1);
+            };
+            const startEditCategory = (cat: Category) => {
+              setEditingCategory(cat);
+              setCatName(cat.name || '');
+              setCatBn(cat.bengaliName || '');
+              setCatDesc(cat.description || '');
+              setCatImage(cat.image || '');
+              setCatTextColor(cat.textColor || '');
+              setCatOrder(Number(cat.displayOrder) || 1);
+              setCatStatusMsg('');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            };
+            const handleMoveCategory = async (index: number, direction: -1 | 1) => {
+              const targetIdx = index + direction;
+              if (targetIdx < 0 || targetIdx >= sortedCategories.length) return;
+              const reordered = [...sortedCategories];
+              const [moved] = reordered.splice(index, 1);
+              reordered.splice(targetIdx, 0, moved);
+              setCatSaving(true);
+              setCatStatusMsg('');
+              try {
+                await reorderCategoriesAdmin(reordered);
+                setCatOrderDrafts({});
+                setCatStatusMsg(`Updated 1, 2 numbering order (${moved.bengaliName || moved.name} moved to #${targetIdx + 1}).`);
+              } catch (err) {
+                setCatStatusMsg(err instanceof Error ? err.message : 'Could not update category order.');
+              } finally {
+                setCatSaving(false);
+              }
+            };
+            const handleRenumberAll = async () => {
+              setCatSaving(true);
+              setCatStatusMsg('');
+              try {
+                await reorderCategoriesAdmin(sortedCategories);
+                setCatOrderDrafts({});
+                setCatStatusMsg(`Renumbered all ${sortedCategories.length} categories sequentially (1 to ${sortedCategories.length}).`);
+              } catch (err) {
+                setCatStatusMsg(err instanceof Error ? err.message : 'Failed to renumber categories.');
+              } finally {
+                setCatSaving(false);
+              }
+            };
+            const handleSaveInlineOrder = async (cat: Category, rawValue: string) => {
+              const parsed = Math.max(1, Math.round(Number(rawValue) || 1));
+              if (parsed === Number(cat.displayOrder)) {
+                setCatOrderDrafts((prev) => {
+                  const next = { ...prev };
+                  delete next[cat.id];
+                  return next;
+                });
+                return;
+              }
+              setCatSaving(true);
+              setCatStatusMsg('');
+              try {
+                await saveCategoryAdmin({ ...cat, displayOrder: parsed }, false);
+                setCatOrderDrafts((prev) => {
+                  const next = { ...prev };
+                  delete next[cat.id];
+                  return next;
+                });
+                setCatStatusMsg(`Updated "${cat.bengaliName || cat.name}" order to #${parsed}.`);
+              } catch (err) {
+                setCatStatusMsg(err instanceof Error ? err.message : 'Failed to save category number.');
+              } finally {
+                setCatSaving(false);
+              }
+            };
+            const CATEGORY_TEXT_SWATCHES = [
+              '#081149',
+              '#16A34A',
+              '#15803D',
+              '#663CBC',
+              '#DC2626',
+              '#D97706',
+              '#0284C7',
+              '#0F766E',
+            ];
 
-              <div className="bg-white border border-[#E4E6DF] rounded-xl divide-y divide-[#EBEDE7]">
-                {categories.map((c) => (
-                  <div key={c.id} className="px-5 py-3.5 flex items-center justify-between text-xs hover:bg-[#FAFBF8]">
-                    <div>
-                      <span className="font-semibold text-[#181E19]">{c.name}</span>
-                      {c.bengaliName && <span className="text-[#6B756D] ml-2">({c.bengaliName})</span>}
+            return (
+              <div className="space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h1 className="text-2xl font-['Plus_Jakarta_Sans','Hind_Siliguri',sans-serif] font-semibold text-[#181E19] tracking-tight">
+                      Categories &amp; 1, 2 Numbering ({sortedCategories.length})
+                    </h1>
+                    <p className="text-xs text-[#6B756D] mt-0.5">
+                      Edit category names, customize category text colour, and arrange display order using 1, 2, 3 numbering.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={catSaving || sortedCategories.length === 0}
+                    onClick={() => void handleRenumberAll()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#C9DFD2] bg-[#E9F3ED] px-3.5 py-2 text-xs font-semibold text-[#174D35] hover:bg-[#dceee3] disabled:opacity-50 transition"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${catSaving ? 'animate-spin' : ''}`} />
+                    Auto Number 1, 2, 3...
+                  </button>
+                </div>
+
+                {catStatusMsg && (
+                  <div className="rounded-xl border border-[#C9DFD2] bg-[#E9F3ED] px-4 py-2.5 text-xs font-semibold text-[#174D35] flex items-center justify-between gap-2">
+                    <span>{catStatusMsg}</span>
+                    <button
+                      type="button"
+                      onClick={() => setCatStatusMsg('')}
+                      className="text-[#174D35]/70 hover:text-[#174D35]"
+                      aria-label="Dismiss notice"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!catName.trim()) return;
+                    setCatSaving(true);
+                    setCatStatusMsg('');
+                    const cleanHex = /^#[0-9a-fA-F]{3,8}$/.test(catTextColor.trim())
+                      ? catTextColor.trim()
+                      : '';
+                    try {
+                      if (editingCategory) {
+                        await saveCategoryAdmin(
+                          {
+                            ...editingCategory,
+                            name: catName.trim(),
+                            bengaliName: catBn.trim(),
+                            slug:
+                              editingCategory.slug ||
+                              catName
+                                .toLowerCase()
+                                .replace(/[^a-z0-9]+/g, '-')
+                                .replace(/^-|-$/g, '') ||
+                              editingCategory.id,
+                            description: catDesc.trim(),
+                            image: catImage.trim() || editingCategory.image || '',
+                            textColor: cleanHex,
+                            displayOrder: Math.max(1, Math.round(Number(catOrder) || 1)),
+                          },
+                          false
+                        );
+                        setCatStatusMsg(
+                          `Saved changes to #${Math.max(1, Math.round(Number(catOrder) || 1))} "${catBn.trim() || catName.trim()}".`
+                        );
+                      } else {
+                        const id = makeSafeId('cat');
+                        await saveCategoryAdmin(
+                          {
+                            id,
+                            name: catName.trim(),
+                            bengaliName: catBn.trim(),
+                            slug:
+                              catName
+                                .toLowerCase()
+                                .replace(/[^a-z0-9]+/g, '-')
+                                .replace(/^-|-$/g, '') || id,
+                            description: catDesc.trim(),
+                            image: catImage.trim(),
+                            textColor: cleanHex,
+                            displayOrder: Math.max(1, Math.round(Number(catOrder) || sortedCategories.length + 1)),
+                            active: true,
+                          },
+                          true
+                        );
+                        setCatStatusMsg(`Added category "${catBn.trim() || catName.trim()}".`);
+                      }
+                      resetCatForm();
+                    } catch (err) {
+                      setCatStatusMsg(err instanceof Error ? err.message : 'Unable to save category.');
+                    } finally {
+                      setCatSaving(false);
+                    }
+                  }}
+                  className="bg-white border border-[#E4E6DF] rounded-xl p-5 space-y-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EBEDE7] pb-3">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="grid h-7 w-7 place-items-center rounded-lg text-white text-xs font-bold"
+                        style={{ background: 'var(--ku-gradient-primary)' }}
+                      >
+                        {editingCategory ? <Pencil className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                      </span>
+                      <div>
+                        <h2 className="text-sm font-bold text-[#181E19]">
+                          {editingCategory
+                            ? `Edit Category #${editingCategory.displayOrder}: ${editingCategory.bengaliName || editingCategory.name}`
+                            : 'Add New Category'}
+                        </h2>
+                        <p className="text-[11px] text-[#6B756D]">
+                          Set 1, 2, 3 display number, bilingual label, photo URL, and category text colour.
+                        </p>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-3">
+                    {editingCategory && (
                       <button
                         type="button"
-                        onClick={() => void saveCategoryAdmin({ ...c, active: !c.active }, false)}
-                        className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${
-                          c.active
-                            ? 'bg-[#E9F3ED] text-[#174D35] border-[#C9DFD2]'
-                            : 'bg-[#F4F5F1] text-[#6B756D] border-[#D8DBD3]'
-                        }`}
+                        onClick={resetCatForm}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#D8DBD3] px-3 py-1.5 text-xs font-semibold text-[#6B756D] hover:bg-[#FAFBF8]"
                       >
-                        {c.active ? 'Active' : 'Inactive'}
+                        <X className="h-3.5 w-3.5" />
+                        Cancel Edit
                       </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#4E5750] mb-1">
+                        Category Name (English) *
+                      </label>
+                      <input
+                        required
+                        value={catName}
+                        onChange={(e) => setCatName(e.target.value)}
+                        placeholder="e.g. Sundarban Honey"
+                        className={INPUT_CLS}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#4E5750] mb-1">
+                        Bengali Name (বাংলা নাম)
+                      </label>
+                      <input
+                        value={catBn}
+                        onChange={(e) => setCatBn(e.target.value)}
+                        placeholder="যেমন: সুন্দরবনের মধু"
+                        className={INPUT_CLS}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#4E5750] mb-1">
+                        Numbering Order (1, 2, 3...)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={catOrder}
+                        onChange={(e) => setCatOrder(Number(e.target.value))}
+                        placeholder="1"
+                        className={`${INPUT_CLS} font-mono font-bold`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#4E5750] mb-1">
+                        Photo URL (Optional)
+                      </label>
+                      <input
+                        value={catImage}
+                        onChange={(e) => setCatImage(e.target.value)}
+                        placeholder="https://... or /src/assets/..."
+                        className={INPUT_CLS}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Category Text Colour Picker + Live Preview */}
+                  <div className="rounded-xl border border-[#EBEDE7] bg-[#FAFBF8] p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 text-xs font-bold text-[#181E19]">
+                        <Palette className="h-4 w-4 text-[var(--ku-primary)]" />
+                        <span>Category Text Colour</span>
+                        <span className="text-[11px] font-normal text-[#6B756D]">
+                          (Applied on Organic Categories, Shop &amp; Menu)
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="inline-flex items-center gap-2 rounded-lg border border-[#D8DBD3] bg-white px-2.5 py-1.5 cursor-pointer">
+                          <input
+                            type="color"
+                            value={/^#[0-9a-fA-F]{6}$/.test(catTextColor) ? catTextColor : '#081149'}
+                            onChange={(e) => setCatTextColor(e.target.value)}
+                            className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                            aria-label="Pick category text color"
+                          />
+                          <span className="text-[11px] font-mono font-semibold text-[#181E19]">
+                            {catTextColor || 'Default'}
+                          </span>
+                        </label>
+                        <input
+                          value={catTextColor}
+                          onChange={(e) => setCatTextColor(e.target.value)}
+                          placeholder="#16A34A (or blank)"
+                          className="w-36 rounded-lg border border-[#D8DBD3] bg-white px-2.5 py-1.5 text-xs font-mono text-[#181E19] outline-none focus:border-[var(--ku-primary)]"
+                        />
+                        <div className="flex items-center gap-1.5">
+                          {CATEGORY_TEXT_SWATCHES.map((hex) => (
+                            <button
+                              key={hex}
+                              type="button"
+                              onClick={() => setCatTextColor(hex)}
+                              title={`Select ${hex}`}
+                              className={`h-6 w-6 rounded-full border-2 transition-transform hover:scale-110 ${
+                                catTextColor.toLowerCase() === hex.toLowerCase()
+                                  ? 'border-[#181E19] scale-110 shadow-xs'
+                                  : 'border-white shadow-xs'
+                              }`}
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </div>
+                        {catTextColor && (
+                          <button
+                            type="button"
+                            onClick={() => setCatTextColor('')}
+                            className="rounded-lg border border-[#D8DBD3] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#6B756D] hover:text-[#181E19]"
+                          >
+                            Reset Default
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3 shrink-0">
+                      <div className="rounded-xl border border-[#E4E6DF] bg-white px-3.5 py-2 min-w-[175px]">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-[#6B756D]">
+                          Live Text Preview
+                        </p>
+                        <p
+                          className="text-sm font-extrabold truncate mt-0.5"
+                          style={catTextColor ? { color: catTextColor } : { color: '#081149' }}
+                        >
+                          #{Math.max(1, Math.round(Number(catOrder) || 1))} · {catBn || catName || 'অর্গানিক ক্যাটাগরি'}
+                        </p>
+                      </div>
                       <button
-                        type="button"
-                        onClick={() => void deleteDocAdmin('categories', c.id, c.name)}
-                        className="text-[#9E2A2B] font-medium hover:underline"
+                        type="submit"
+                        disabled={catSaving}
+                        style={{ background: 'var(--ku-gradient-primary)' }}
+                        className="rounded-lg text-white text-xs font-bold px-5 py-3 hover:opacity-95 whitespace-nowrap shadow-xs disabled:opacity-60"
                       >
-                        Delete
+                        {catSaving
+                          ? 'Saving...'
+                          : editingCategory
+                          ? 'Update Category'
+                          : 'Add Category'}
                       </button>
                     </div>
                   </div>
-                ))}
+                </form>
+
+                {/* Category List with 1, 2, 3 Numbering Controls */}
+                <div className="bg-white border border-[#E4E6DF] rounded-xl divide-y divide-[#EBEDE7] overflow-hidden">
+                  <div className="px-4 py-2.5 bg-[#FAFBF8] flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#6B756D]">
+                    <span># Number &amp; Category Name (Text Colour)</span>
+                    <span>Order Controls &amp; Actions</span>
+                  </div>
+                  {sortedCategories.map((c, idx) => {
+                    const draftOrder = catOrderDrafts[c.id] ?? String(c.displayOrder ?? idx + 1);
+                    const count = products.filter((p) => p.categoryId === c.id).length;
+                    return (
+                      <div
+                        key={c.id}
+                        className={`px-4 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 text-xs hover:bg-[#FAFBF8] transition ${
+                          editingCategory?.id === c.id ? 'bg-[#E9F3ED]/50' : ''
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          {/* Prominent 1, 2, 3 Number Badge + Up/Down Controls */}
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                              className="grid h-7 w-7 place-items-center rounded-lg font-mono text-xs font-extrabold text-white shadow-xs"
+                              style={{ backgroundColor: c.textColor || 'var(--ku-primary)' }}
+                              title={`Display Position #${idx + 1}`}
+                            >
+                              {idx + 1}
+                            </span>
+                            <div className="flex flex-col gap-0.5">
+                              <button
+                                type="button"
+                                disabled={catSaving || idx === 0}
+                                onClick={() => void handleMoveCategory(idx, -1)}
+                                title="Move Up"
+                                aria-label={`Move ${c.name} up`}
+                                className="grid h-4 w-5 place-items-center rounded border border-[#D8DBD3] bg-white text-[#4E5750] hover:bg-[#E9F3ED] disabled:opacity-35"
+                              >
+                                <ArrowUp className="h-2.5 w-2.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={catSaving || idx === sortedCategories.length - 1}
+                                onClick={() => void handleMoveCategory(idx, 1)}
+                                title="Move Down"
+                                aria-label={`Move ${c.name} down`}
+                                className="grid h-4 w-5 place-items-center rounded border border-[#D8DBD3] bg-white text-[#4E5750] hover:bg-[#E9F3ED] disabled:opacity-35"
+                              >
+                                <ArrowDown className="h-2.5 w-2.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="h-10 w-10 rounded-lg border border-[#E4E6DF] bg-[#F6F8F6] overflow-hidden shrink-0">
+                            <ResilientImage
+                              src={c.image}
+                              alt={c.name}
+                              className="h-full w-full object-cover"
+                            />
+                          </div>
+
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span
+                                className="font-bold text-sm truncate"
+                                style={c.textColor ? { color: c.textColor } : { color: '#181E19' }}
+                              >
+                                {c.bengaliName || c.name}
+                              </span>
+                              {c.bengaliName && (
+                                <span className="text-[11px] text-[#6B756D] truncate">
+                                  ({c.name})
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[#6B756D]">
+                              <span className="font-mono">{count} products</span>
+                              <span>·</span>
+                              <span className="inline-flex items-center gap-1">
+                                <span
+                                  className="inline-block h-2.5 w-2.5 rounded-full border border-black/15"
+                                  style={{ backgroundColor: c.textColor || '#081149' }}
+                                />
+                                <span className="font-mono">
+                                  {c.textColor || 'Default ink'}
+                                </span>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                          {/* Inline 1, 2 Order Number Box */}
+                          <div className="flex items-center gap-1 rounded-lg border border-[#D8DBD3] bg-white px-2 py-1">
+                            <span className="text-[10px] font-bold text-[#6B756D]">#</span>
+                            <input
+                              type="number"
+                              min={1}
+                              value={draftOrder}
+                              onChange={(e) =>
+                                setCatOrderDrafts((prev) => ({
+                                  ...prev,
+                                  [c.id]: e.target.value,
+                                }))
+                              }
+                              onBlur={() => void handleSaveInlineOrder(c, draftOrder)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void handleSaveInlineOrder(c, draftOrder);
+                                }
+                              }}
+                              aria-label={`Order number for ${c.name}`}
+                              className="w-11 bg-transparent text-xs font-mono font-bold text-[#181E19] outline-none"
+                            />
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => startEditCategory(c)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#D8DBD3] bg-white text-[#181E19] text-[11px] font-semibold hover:border-[var(--ku-primary)] hover:text-[var(--ku-primary)]"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Edit
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void saveCategoryAdmin({ ...c, active: !c.active }, false)}
+                            className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold ${
+                              c.active
+                                ? 'bg-[#E9F3ED] text-[#174D35] border-[#C9DFD2]'
+                                : 'bg-[#F4F5F1] text-[#6B756D] border-[#D8DBD3]'
+                            }`}
+                          >
+                            {c.active ? 'Active' : 'Inactive'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void deleteDocAdmin('categories', c.id, c.name)}
+                            className="px-2 py-1 text-[#9E2A2B] font-semibold hover:underline"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* SECTION: ORDERS & COURIER */}
           {section === 'orders' && (
@@ -4333,6 +4778,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               reviewMedia={reviewMedia}
               settings={settings}
               customers={customers}
+              orders={orders}
               subscriptions={subscriptions}
               refunds={refunds}
               admins={admins}

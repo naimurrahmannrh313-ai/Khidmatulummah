@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Heart, ShoppingBag, Tag, Zap } from 'lucide-react';
+import { Check, Heart, Play, ShoppingBag, Tag, Zap } from 'lucide-react';
 import type { Product, ProductVariant } from '../types.ts';
 import { ResilientImage } from './ResilientImage.tsx';
 
@@ -44,6 +44,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       : 0;
   const outOfStock = activeVariant.stock <= 0 || product.stock <= 0;
   const currentImg = product.images?.[0] || '';
+  const hasVideo = Boolean(product.videoUrl || (product.videoCount && product.videoCount > 0));
   const soldCount = Math.max(
     12,
     Math.round((product.reviewCount || 8) * (product.bestSeller ? 5.2 : 3.4))
@@ -65,18 +66,18 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           : ''
       }`}
     >
-      {/* Square Organic Photo Frame (OfferTopUp Media Soft Gradient + Bottom Hairline) */}
+      {/* Square Organic Photo Frame (OfferTopUp Media Soft Gradient + Crisp Inner Frame) */}
       <div
         className="relative aspect-square overflow-hidden border-b border-[var(--ku-border)] p-2 sm:p-2.5 dark:bg-slate-800/75"
         style={{
           background:
-            'linear-gradient(145deg, #fbfefc 0%, color-mix(in srgb, var(--ku-primary, #663cbc) 6%, #f7fbf9) 100%)',
+            'linear-gradient(145deg, #fbfefc 0%, color-mix(in srgb, var(--ku-primary, #16a34a) 6%, #f7fbf9) 100%)',
         }}
       >
         <button
           type="button"
           onClick={() => onSelectProduct(product)}
-          className="block w-full h-full overflow-hidden rounded-[7px] text-left focus-visible:outline-none"
+          className="block w-full h-full overflow-hidden rounded-[10px] border border-slate-200/70 dark:border-slate-700/60 bg-white dark:bg-slate-900 text-left focus-visible:outline-none"
         >
           <ResilientImage
             src={currentImg}
@@ -89,7 +90,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         {/* Top-Left OfferTopUp Flash/Discount Corner Tag */}
         {discountPct > 0 && !outOfStock && (
           <span
-            className="pointer-events-none absolute left-2 top-2 z-10 inline-flex items-center gap-0.5 rounded-md px-2 py-0.5 text-[10px] font-extrabold text-white shadow-sm tabular-nums"
+            className="pointer-events-none absolute left-2.5 top-2.5 z-10 inline-flex items-center gap-0.5 rounded-md px-2 py-0.5 text-[10px] font-extrabold text-white shadow-sm tabular-nums"
             style={{ background: 'var(--ku-gradient-primary, var(--ku-primary))' }}
           >
             <Zap className="h-2.5 w-2.5 fill-amber-300 text-amber-300" />
@@ -97,7 +98,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           </span>
         )}
         {outOfStock && (
-          <span className="pointer-events-none absolute left-2 top-2 z-10 ku-status-pill ku-status-cancel shadow-xs">
+          <span className="pointer-events-none absolute left-2.5 top-2.5 z-10 ku-status-pill ku-status-cancel shadow-xs">
             স্টক শেষ
           </span>
         )}
@@ -118,6 +119,22 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             }`}
           />
         </button>
+
+        {/* Bottom-Right Circular HQ Video Indicator Button when Product has Video */}
+        {hasVideo && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectProduct(product);
+            }}
+            aria-label="Watch product video"
+            title="Video Available"
+            className="absolute right-3 bottom-3 z-10 grid h-7 w-7 place-items-center rounded-full bg-black/65 text-white border border-white/35 shadow-md backdrop-blur-xs transition hover:scale-110"
+          >
+            <Play className="h-3 w-3 fill-white ml-0.5" />
+          </button>
+        )}
       </div>
 
       {/* OfferTopUp Crisp Organic Card Details */}

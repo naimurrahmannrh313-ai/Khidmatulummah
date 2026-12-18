@@ -1007,6 +1007,7 @@ export const ShopView: React.FC<ShopViewProps> = ({
                         ? 'text-[var(--ku-primary)] dark:text-[var(--ku-primary-light)]'
                         : 'text-[#081149] dark:text-[#E8EDF8]'
                     }`}
+                    style={!active && cat.textColor ? { color: cat.textColor } : undefined}
                   >
                     {cat.bengaliName || cat.name}
                   </p>

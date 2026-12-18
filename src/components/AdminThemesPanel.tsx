@@ -13,7 +13,11 @@ import {
   Sun,
 } from 'lucide-react';
 import { DEFAULT_THEME_SETTINGS } from '../data/seedCatalog.ts';
-import { applyOfferTopUpPaletteToRoot, buildOfferTopUpPalette } from '../lib/themePalette.ts';
+import {
+  applyOfferTopUpPaletteToRoot,
+  buildOfferTopUpPalette,
+  writeCachedThemeSnapshot,
+} from '../lib/themePalette.ts';
 import type { ThemeSettings } from '../types.ts';
 
 export interface ThemePresetDefinition {
@@ -441,12 +445,12 @@ export const AdminThemesPanel: React.FC<AdminThemesPanelProps> = ({
   }, [currentChannelHex]);
 
   const activeHsv = useMemo(() => {
-    const rgb = hexToRgb(currentChannelHex) || [102, 60, 188];
+    const rgb = hexToRgb(currentChannelHex) || [22, 163, 74];
     return rgbToHsv(rgb[0], rgb[1], rgb[2]);
   }, [currentChannelHex]);
 
   const currentRgbText = useMemo(() => {
-    const rgb = hexToRgb(currentChannelHex) || [102, 60, 188];
+    const rgb = hexToRgb(currentChannelHex) || [22, 163, 74];
     return `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
   }, [currentChannelHex]);
 
@@ -540,7 +544,7 @@ export const AdminThemesPanel: React.FC<AdminThemesPanelProps> = ({
     };
   }, [activeHsv.h, activeHsv.s]);
 
-  const activePresetId = draft.themePresetId || 'offertopup-purple';
+  const activePresetId = draft.themePresetId || 'offertopup-emerald-green';
 
   const handleApplyPreset = async (preset: ThemePresetDefinition, previewAfter = false) => {
     const nextTheme: ThemeSettings = {
@@ -549,6 +553,7 @@ export const AdminThemesPanel: React.FC<AdminThemesPanelProps> = ({
       themePresetId: preset.id,
     };
     setDraft(nextTheme);
+    writeCachedThemeSnapshot(nextTheme, Boolean(nextTheme.darkMode));
     setSaving(true);
     setNotice('');
     try {
@@ -565,6 +570,7 @@ export const AdminThemesPanel: React.FC<AdminThemesPanelProps> = ({
   };
 
   const handleSaveCustom = async () => {
+    writeCachedThemeSnapshot(draft, Boolean(draft.darkMode));
     setSaving(true);
     setNotice('');
     try {
@@ -579,7 +585,7 @@ export const AdminThemesPanel: React.FC<AdminThemesPanelProps> = ({
 
   const handleResetDefaults = () => {
     setDraft({ ...DEFAULT_THEME_SETTINGS });
-    setNotice('Reset draft colors to OfferTopUp Signature Violet palette. Click Save to publish.');
+    setNotice('Reset draft colors to OfferTopUp Organic Green palette. Click Save to publish.');
   };
 
   return (
